@@ -63,7 +63,7 @@ const applications = [
   { id: 'APP-1078', reference: 'VA-2026-1078', ownerId: 'OW-004', ownerName: 'Roberto Dela Peña', email: 'roberto.dela peña@email.ph', phone: '+63 926 711 0832', plate: 'DAH 1198', type: 'Pickup' as const, model: 'Toyota Hilux', color: 'Gray' as const, submitted: ago(52), status: 'Approved' as const, remarks: 'Approved for staff parking.', purpose: 'Employee parking access' },
 ]
 const admins = [
-  { id: 'ADM-01', name: 'Adrian Velasco', email: 'adrian.velasco@gatevision.ph', contactNumber: '+63 917 100 2001', password: 'AdminPass123!', role: 'Super Admin' as const, status: 'Active' as const, lastLogin: ago(.5), createdAt: '2025-01-10T08:00:00.000Z' },
+  { id: 'ADM-01', name: 'Adrian Velasco', email: 'elfrenjamescoopera@gmail.com', contactNumber: '+63 917 100 2001', password: 'AdminPass123!', role: 'Super Admin' as const, status: 'Active' as const, lastLogin: ago(.5), createdAt: '2025-01-10T08:00:00.000Z' },
   { id: 'ADM-02', name: 'Sophia Reyes', email: 'sophia.reyes@gatevision.ph', contactNumber: '+63 917 100 2002', password: 'AdminPass123!', role: 'System Admin' as const, status: 'Active' as const, lastLogin: ago(3.1), createdAt: '2025-03-14T09:15:00.000Z' },
   { id: 'ADM-03', name: 'Daniel Navarro', email: 'daniel.navarro@gatevision.ph', contactNumber: '+63 917 100 2003', password: 'AdminPass123!', role: 'Security Personnel' as const, status: 'Active' as const, lastLogin: ago(1.2), createdAt: '2025-06-02T07:30:00.000Z' },
   { id: 'ADM-04', name: 'Grace Flores', email: 'grace.flores@gatevision.ph', contactNumber: '+63 917 100 2004', password: 'AdminPass123!', role: 'Gate Operator' as const, status: 'Active' as const, lastLogin: ago(7.4), createdAt: '2025-07-20T10:45:00.000Z' },

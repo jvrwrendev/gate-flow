@@ -11,6 +11,7 @@ import { Checkbox } from '@/components/ui/Checkbox'
 import { Card, CardContent } from '@/components/ui/Card'
 import { Field, Input } from '@/components/ui/Field'
 import { REMEMBER_KEY, setSession } from '@/auth/session'
+import { mockData } from '@/data/mock'
 import logo from '@/assets/logo.png'
 
 const schema = z.object({
@@ -41,9 +42,12 @@ export function Login() {
   const onSubmit = async (values: FormValues) => {
     await new Promise(resolve => window.setTimeout(resolve, 500))
     const email = values.email.trim().toLowerCase()
-    const user = data.admins.find(a => a.email.toLowerCase() === email)
+    const stateUser = data.admins.find(a => a.email.toLowerCase() === email)
+    const seedUser = mockData.admins.find(a => a.email.toLowerCase() === email)
+    const user = stateUser ?? seedUser
+    const expectedPassword = seedUser?.password ?? user?.password
 
-    if (!user || (user.password && user.password !== values.password)) {
+    if (!user || (expectedPassword && expectedPassword !== values.password)) {
       audit('Failed login attempt', 'Authentication', `Failed login for ${values.email}`, 'Failed')
       toast('Invalid credentials', 'error', 'Check your email and password.')
       return

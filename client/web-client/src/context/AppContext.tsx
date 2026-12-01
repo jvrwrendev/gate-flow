@@ -59,11 +59,22 @@ function loadData(): AppData {
       parsed.visitorApplications = structuredClone(mockData.visitorApplications)
     }
     if (parsed.admins) {
-      parsed.admins = parsed.admins.map(a => ({
-        ...a,
-        role: (a.role as any) === 'System Administrator' ? 'System Admin' : a.role,
-        createdAt: a.createdAt || new Date().toISOString(),
-      }))
+      const seedAdminsById = new Map(mockData.admins.map(a => [a.id, a]))
+      const seedAdminsByEmail = new Map(mockData.admins.map(a => [a.email.toLowerCase(), a]))
+      parsed.admins = parsed.admins.map(a => {
+        const seed = seedAdminsById.get(a.id) || seedAdminsByEmail.get(a.email.toLowerCase())
+        return {
+          ...a,
+          role: (a.role as any) === 'System Administrator' ? 'System Admin' : a.role,
+          createdAt: a.createdAt || seed?.createdAt || new Date().toISOString(),
+          // Prefer seed password for known seed accounts so demo credentials remain usable.
+          password: seed?.password || a.password,
+        }
+      })
+      for (const seed of mockData.admins) {
+        const exists = parsed.admins.some(a => a.id === seed.id || a.email.toLowerCase() === seed.email.toLowerCase())
+        if (!exists) parsed.admins.push(structuredClone(seed))
+      }
     }
     return normalizeData(parsed)
   } catch { return cloneSeed() }
