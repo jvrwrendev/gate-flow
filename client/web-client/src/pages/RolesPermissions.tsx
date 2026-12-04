@@ -23,17 +23,21 @@ interface ModuleDef {
 const MODULES: ModuleDef[] = [
   { key: 'dashboard', label: 'Dashboard', actions: { view: ['dashboard:view'] } },
   { key: 'monitoring', label: 'Live Monitoring', actions: { view: ['monitoring:view'] } },
-  { key: 'vehicles', label: 'Vehicle Records', actions: { view: ['vehicles:view', 'applications:view', 'owners:view'], create: ['vehicles:manage', 'applications:manage', 'owners:manage'], edit: ['vehicles:manage', 'applications:manage', 'owners:manage'], delete: ['vehicles:manage', 'applications:manage', 'owners:manage'] } },
-  { key: 'gates', label: 'Gate Control', actions: { view: ['gates:view'], operate: ['gateControl:operate'] } },
-  { key: 'logs', label: 'Access Logs', actions: { view: ['recognitionLogs:view', 'accessRules:view'] } },
-  { key: 'incidents', label: 'Security Incidents', actions: { view: ['incidents:view'], create: ['incidents:report', 'incidents:manage'], edit: ['incidents:manage'], delete: ['incidents:manage'] } },
+  { key: 'vehicles', label: 'Vehicle Records', actions: { view: ['vehicles:view'], create: ['vehicles:manage'], edit: ['vehicles:manage'], delete: ['vehicles:manage'] } },
+  { key: 'applications', label: 'Vehicle Applications', actions: { view: ['applications:view'], create: ['applications:manage'], edit: ['applications:verify', 'applications:approve', 'applications:reject', 'applications:manage'], delete: ['applications:manage'] } },
+  { key: 'visitorApplications', label: 'Visitor Applications', actions: { view: ['visitorApplications:view'], create: ['visitorApplications:manage'], edit: ['visitorApplications:verify', 'visitorApplications:approve', 'visitorApplications:reject', 'visitorApplications:manage'], delete: ['visitorApplications:manage'] } },
+  { key: 'owners', label: 'Vehicle Owners', actions: { view: ['owners:view'], create: ['owners:manage'], edit: ['owners:manage'], delete: ['owners:manage'] } },
+  { key: 'gates', label: 'Gate Control', actions: { view: ['gates:view'], edit: ['gates:manage'], operate: ['gateControl:operate', 'gateControl:manualEntry'] } },
+  { key: 'cameras', label: 'Camera Management', actions: { view: ['cameras:view'], create: ['cameras:manage'], edit: ['cameras:manage'], delete: ['cameras:manage'] } },
+  { key: 'accessRules', label: 'Access Rules', actions: { view: ['accessRules:view'], create: ['accessRules:manage'], edit: ['accessRules:manage'], delete: ['accessRules:manage'] } },
+  { key: 'models', label: 'AI Models', actions: { view: ['models:view'], create: ['models:manage'], edit: ['models:manage'], delete: ['models:manage'] } },
+  { key: 'logs', label: 'Recognition Logs', actions: { view: ['recognitionLogs:view'] } },
   { key: 'reports', label: 'Reports', actions: { view: ['reports:view'] } },
+  { key: 'incidents', label: 'Security Incidents', actions: { view: ['incidents:view'], create: ['incidents:report', 'incidents:manage'], edit: ['incidents:manage'], delete: ['incidents:manage'] } },
+  { key: 'audit', label: 'Audit Logs', actions: { view: ['auditLogs:view'] } },
   { key: 'users', label: 'User Management', actions: { view: ['users:view'], create: ['users:manage'], edit: ['users:manage', 'users:assignRoles'], delete: ['users:manage'] } },
   { key: 'roles', label: 'Roles & Permissions', actions: { view: ['roles:view'], create: ['roles:manage'], edit: ['roles:manage'], delete: ['roles:manage'] } },
   { key: 'settings', label: 'System Settings', actions: { view: ['settings:view'], edit: ['settings:manage'] } },
-  { key: 'cameras', label: 'Camera Management', actions: { view: ['cameras:view'], create: ['cameras:manage'], edit: ['cameras:manage'], delete: ['cameras:manage'] } },
-  { key: 'models', label: 'AI Models', actions: { view: ['models:view'], create: ['models:manage'], edit: ['models:manage'], delete: ['models:manage'] } },
-  { key: 'audit', label: 'Audit Logs', actions: { view: ['auditLogs:view'] } },
 ]
 
 const ACTION_LABELS: { key: ActionType; label: string }[] = [

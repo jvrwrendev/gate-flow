@@ -81,15 +81,15 @@ export default function EditVehicleScreen() {
     );
   }
 
-  if (loadError) {
+  if (loadError || vehicle.ownerId !== user?.id) {
     return (
       <Screen>
-        <ErrorState onRetry={refetch} />
+        <ErrorState message={loadError instanceof Error ? loadError.message : loadError || 'You do not have access to this vehicle.'} onRetry={refetch} />
       </Screen>
     );
   }
 
-  const canEdit = vehicle.ownerId === user?.id && EDITABLE_STATUSES.has(vehicle.status);
+  const canEdit = EDITABLE_STATUSES.has(vehicle.status);
 
   return (
     <Screen scroll keyboardShouldPersistTaps="handled">

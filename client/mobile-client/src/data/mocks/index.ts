@@ -14,6 +14,7 @@ export const MOCK_USERS: User[] = [
     phone: '+1 555 0199',
     unit: 'A-1204',
     avatarUrl: undefined,
+    role: 'Mobile User',
     notificationPrefs: {
       approvals: true,
       entryExit: true,
@@ -29,6 +30,7 @@ export const MOCK_USERS: User[] = [
     phone: '+1 555 0133',
     unit: 'B-0502',
     avatarUrl: undefined,
+    role: 'Mobile User',
     notificationPrefs: {
       approvals: true,
       entryExit: false,

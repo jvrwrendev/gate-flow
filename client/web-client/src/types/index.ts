@@ -7,10 +7,10 @@ export type Permission =
   | 'dashboard:view'
   | 'monitoring:view'
   | 'vehicles:view' | 'vehicles:manage'
-  | 'applications:view' | 'applications:manage'
-  | 'visitorApplications:view' | 'visitorApplications:manage'
+  | 'applications:view' | 'applications:manage' | 'applications:verify' | 'applications:approve' | 'applications:reject'
+  | 'visitorApplications:view' | 'visitorApplications:manage' | 'visitorApplications:verify' | 'visitorApplications:approve' | 'visitorApplications:reject'
   | 'owners:view' | 'owners:manage'
-  | 'gates:view' | 'gates:manage' | 'gateControl:operate'
+  | 'gates:view' | 'gates:manage' | 'gateControl:operate' | 'gateControl:manualEntry'
   | 'cameras:view' | 'cameras:manage'
   | 'accessRules:view' | 'accessRules:manage'
   | 'models:view' | 'models:manage'
@@ -32,10 +32,15 @@ export interface Owner {
   id: string; name: string; email: string; phone: string; address: string
   joined: string; status: 'Active' | 'Inactive'
 }
+export type VehicleApplicationStatus = 'Pending Verification' | 'Pending Approval' | 'Approved' | 'Rejected'
+
 export interface Application {
   id: string; reference: string; ownerId: string; ownerName: string; email: string; phone: string
   plate: string; type: VehicleType; model: string; color: VehicleColor; submitted: string
-  status: 'Pending' | 'Approved' | 'Rejected'; remarks: string; purpose: string
+  status: VehicleApplicationStatus; remarks: string; purpose: string
+  verifiedAt?: string; verifiedBy?: string
+  approvedAt?: string; approvedBy?: string
+  rejectedAt?: string; rejectedBy?: string; rejectionReason?: string
 }
 
 export type VisitorApplicationStatus = 'Pending' | 'Under Review' | 'Approved' | 'Rejected' | 'Completed' | 'Expired'
@@ -82,10 +87,15 @@ export interface VisitorApplication {
   currentlyInside?: boolean
   timeline: VisitorApplicationTimelineEvent[]
 }
+export type GateSafetySensorStatus = 'Clear' | 'Vehicle Detected' | 'Fault'
+
 export interface Gate {
   id: string; name: string; location: string; cameraId: string; controllerId: string
   status: 'Online' | 'Offline'; barrier: 'OPEN' | 'CLOSED'; mode: 'AUTOMATIC' | 'MANUAL'
   entriesToday: number; lastActivity: string
+  vehiclePresenceDetected: boolean
+  safetySensorStatus: GateSafetySensorStatus
+  lastSensorUpdate: string
 }
 export interface Camera {
   id: string; name: string; location: string; model: string; type: 'Bullet' | 'PTZ' | 'Dome'
@@ -127,6 +137,7 @@ export interface AppNotification {
   id: string; title: string; description: string; timestamp: string; read: boolean; severity: 'info' | 'warning' | 'critical'
 }
 export interface AppData {
+  rbacVersion?: number
   vehicles: Vehicle[]; owners: Owner[]; applications: Application[]; visitorApplications: VisitorApplication[]; gates: Gate[]; cameras: Camera[]
   accessRules: AccessRule[]; recognitionLogs: RecognitionLog[]; models: AIModel[]; incidents: Incident[]
   admins: AdminUser[]; auditLogs: AuditLog[]; notifications: AppNotification[]; settings: SystemSettings

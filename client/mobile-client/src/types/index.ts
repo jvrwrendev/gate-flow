@@ -9,6 +9,8 @@ import {
 
 export type { ApprovalStatus, VehicleType, NotificationType, PassStatus, AccessDirection, AccessResult };
 
+export type MobileRole = 'Mobile User';
+
 export interface User {
   id: string;
   email: string;
@@ -16,6 +18,7 @@ export interface User {
   phone: string;
   avatarUrl?: string;
   unit?: string;
+  role: MobileRole;
   notificationPrefs: NotificationPreferences;
 }
 

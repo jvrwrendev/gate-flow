@@ -1,4 +1,5 @@
 import type { AppData, AIModel, RecognitionLog, Vehicle, VehicleType, VehicleColor, VisitorApplication } from '@/types'
+import { DEFAULT_ROLE_PERMISSIONS } from '@/auth/permissions'
 
 const ago = (hours: number) => new Date(Date.now() - hours * 3600000).toISOString()
 const day = (days: number) => new Date(Date.now() + days * 86400000).toISOString().slice(0, 10)
@@ -28,8 +29,8 @@ const names = ['Maria Santos', 'Jose Ramirez', 'Angelica Cruz', 'Roberto Dela Pe
 const owners = names.map((name, i) => ({ id: `OW-${String(i + 1).padStart(3, '0')}`, name, email: i > 5 ? `operations${i}@business.ph` : `${name.toLowerCase().replace(' ', '.')}@email.ph`, phone: vehicles[i].contact, address: ['Makati City, Metro Manila', 'Quezon City, Metro Manila', 'Taguig City, Metro Manila', 'Cebu City, Cebu'][i % 4], joined: vehicles[i].registrationDate, status: 'Active' as const }))
 
 const gates = [
-  { id: 'GT-01', name: 'Main Entrance', location: 'North Wing · Visitor & Resident Entry', cameraId: 'CAM-01', controllerId: 'ESP32-G01', status: 'Online' as const, barrier: 'CLOSED' as const, mode: 'AUTOMATIC' as const, entriesToday: 428, lastActivity: ago(.08) },
-  { id: 'GT-02', name: 'Main Exit', location: 'North Wing · All Vehicle Exit', cameraId: 'CAM-02', controllerId: 'ESP32-G02', status: 'Online' as const, barrier: 'CLOSED' as const, mode: 'AUTOMATIC' as const, entriesToday: 391, lastActivity: ago(.16) },
+  { id: 'GT-01', name: 'Main Entrance', location: 'North Wing · Visitor & Resident Entry', cameraId: 'CAM-01', controllerId: 'ESP32-G01', status: 'Online' as const, barrier: 'CLOSED' as const, mode: 'AUTOMATIC' as const, entriesToday: 428, lastActivity: ago(.08), vehiclePresenceDetected: false, safetySensorStatus: 'Clear' as const, lastSensorUpdate: ago(.08) },
+  { id: 'GT-02', name: 'Main Exit', location: 'North Wing · All Vehicle Exit', cameraId: 'CAM-02', controllerId: 'ESP32-G02', status: 'Online' as const, barrier: 'CLOSED' as const, mode: 'AUTOMATIC' as const, entriesToday: 391, lastActivity: ago(.16), vehiclePresenceDetected: false, safetySensorStatus: 'Clear' as const, lastSensorUpdate: ago(.16) },
 ]
 const cameras = [
   { id: 'CAM-01', name: 'Entrance LPR Camera', location: 'Main Entrance · Pole A', model: 'TP-Link Tapo C320WS', type: 'Bullet' as const, status: 'Online' as const, gateId: 'GT-01', protocol: 'RTSP' as const, lastConnection: ago(0), ipAddress: '192.168.10.41' },
@@ -56,11 +57,11 @@ const incidents = [
   { id: 'INC-2037', type: 'Obstruction detected', severity: 'High' as const, timestamp: ago(26), gateId: 'GT-01', description: 'Barrier close operation interrupted by an obstruction.', status: 'Resolved' as const, remarks: 'Obstruction cleared. Normal operation restored.' },
 ]
 const applications = [
-  { id: 'APP-1082', reference: 'VA-2026-1082', ownerId: 'OW-009', ownerName: 'Katrina Lim', email: 'katrina.lim@email.ph', phone: '+63 917 330 1801', plate: 'NEB 3478', type: 'Sedan' as const, model: 'Toyota Vios 2024', color: 'Silver' as const, submitted: ago(2), status: 'Pending' as const, remarks: '', purpose: 'Resident vehicle registration' },
-  { id: 'APP-1081', reference: 'VA-2026-1081', ownerId: 'OW-001', ownerName: 'Maria Santos', email: 'maria.santos@email.ph', phone: '+63 917 245 8812', plate: 'NBC 7821', type: 'SUV' as const, model: 'Honda BR-V 2025', color: 'White' as const, submitted: ago(7), status: 'Pending' as const, remarks: '', purpose: 'Additional household vehicle' },
-  { id: 'APP-1080', reference: 'VA-2026-1080', ownerId: 'OW-005', ownerName: 'Liza Mendoza', email: 'liza.mendoza@email.ph', phone: '+63 977 301 4320', plate: '9821 MK', type: 'Motorcycle' as const, model: 'Honda Click 160', color: 'Blue' as const, submitted: ago(25), status: 'Approved' as const, remarks: 'Documents verified.', purpose: 'Employee parking access' },
-  { id: 'APP-1079', reference: 'VA-2026-1079', ownerId: 'OW-012', ownerName: 'Elena Bautista', email: 'elena.bautista@email.ph', phone: '+63 998 304 5668', plate: 'QWE 7742', type: 'Van' as const, model: 'Nissan Urvan', color: 'White' as const, submitted: ago(30), status: 'Rejected' as const, remarks: 'Plate on OR/CR does not match the submitted plate.', purpose: 'Delivery vehicle access' },
-  { id: 'APP-1078', reference: 'VA-2026-1078', ownerId: 'OW-004', ownerName: 'Roberto Dela Peña', email: 'roberto.dela peña@email.ph', phone: '+63 926 711 0832', plate: 'DAH 1198', type: 'Pickup' as const, model: 'Toyota Hilux', color: 'Gray' as const, submitted: ago(52), status: 'Approved' as const, remarks: 'Approved for staff parking.', purpose: 'Employee parking access' },
+  { id: 'APP-1082', reference: 'VA-2026-1082', ownerId: 'OW-009', ownerName: 'Katrina Lim', email: 'katrina.lim@email.ph', phone: '+63 917 330 1801', plate: 'NEB 3478', type: 'Sedan' as const, model: 'Toyota Vios 2024', color: 'Silver' as const, submitted: ago(2), status: 'Pending Verification' as const, remarks: '', purpose: 'Resident vehicle registration' },
+  { id: 'APP-1081', reference: 'VA-2026-1081', ownerId: 'OW-001', ownerName: 'Maria Santos', email: 'maria.santos@email.ph', phone: '+63 917 245 8812', plate: 'NBC 7821', type: 'SUV' as const, model: 'Honda BR-V 2025', color: 'White' as const, submitted: ago(7), status: 'Pending Approval' as const, remarks: 'Documents verified by security.', purpose: 'Additional household vehicle', verifiedAt: ago(5), verifiedBy: 'Daniel Navarro' },
+  { id: 'APP-1080', reference: 'VA-2026-1080', ownerId: 'OW-005', ownerName: 'Liza Mendoza', email: 'liza.mendoza@email.ph', phone: '+63 977 301 4320', plate: '9821 MK', type: 'Motorcycle' as const, model: 'Honda Click 160', color: 'Blue' as const, submitted: ago(25), status: 'Approved' as const, remarks: 'Documents verified.', purpose: 'Employee parking access', verifiedAt: ago(24), verifiedBy: 'Daniel Navarro', approvedAt: ago(23), approvedBy: 'Sophia Reyes' },
+  { id: 'APP-1079', reference: 'VA-2026-1079', ownerId: 'OW-012', ownerName: 'Elena Bautista', email: 'elena.bautista@email.ph', phone: '+63 998 304 5668', plate: 'QWE 7742', type: 'Van' as const, model: 'Nissan Urvan', color: 'White' as const, submitted: ago(30), status: 'Rejected' as const, remarks: 'Plate on OR/CR does not match the submitted plate.', purpose: 'Delivery vehicle access', verifiedAt: ago(29), verifiedBy: 'Daniel Navarro', rejectedAt: ago(28), rejectedBy: 'Sophia Reyes', rejectionReason: 'Plate on OR/CR does not match the submitted plate.' },
+  { id: 'APP-1078', reference: 'VA-2026-1078', ownerId: 'OW-004', ownerName: 'Roberto Dela Peña', email: 'roberto.dela peña@email.ph', phone: '+63 926 711 0832', plate: 'DAH 1198', type: 'Pickup' as const, model: 'Toyota Hilux', color: 'Gray' as const, submitted: ago(52), status: 'Approved' as const, remarks: 'Approved for staff parking.', purpose: 'Employee parking access', verifiedAt: ago(50), verifiedBy: 'Daniel Navarro', approvedAt: ago(49), approvedBy: 'Adrian Velasco' },
 ]
 const admins = [
   { id: 'ADM-01', name: 'Adrian Velasco', email: 'elfrenjamescoopera@gmail.com', contactNumber: '+63 917 100 2001', password: 'AdminPass123!', role: 'Super Admin' as const, status: 'Active' as const, lastLogin: ago(.5), createdAt: '2025-01-10T08:00:00.000Z' },
@@ -210,13 +211,8 @@ const visitorApplications: VisitorApplication[] = [
 ]
 
 export const mockData: AppData = {
-  rolePermissions: structuredClone({
-    'Super Admin': ['dashboard:view','monitoring:view','vehicles:view','vehicles:manage','applications:view','applications:manage','visitorApplications:view','visitorApplications:manage','owners:view','owners:manage','gates:view','gates:manage','gateControl:operate','cameras:view','cameras:manage','accessRules:view','accessRules:manage','models:view','models:manage','recognitionLogs:view','reports:view','incidents:view','incidents:manage','incidents:report','auditLogs:view','users:view','users:manage','users:assignRoles','roles:view','roles:manage','settings:view','settings:manage','profile:view'],
-    'System Admin': ['dashboard:view','monitoring:view','vehicles:view','vehicles:manage','applications:view','applications:manage','visitorApplications:view','visitorApplications:manage','owners:view','owners:manage','gates:view','gates:manage','gateControl:operate','cameras:view','cameras:manage','accessRules:view','accessRules:manage','models:view','models:manage','recognitionLogs:view','reports:view','incidents:view','incidents:manage','auditLogs:view','users:view','users:manage','roles:view','settings:view','settings:manage','profile:view'],
-    'Security Personnel': ['dashboard:view','monitoring:view','vehicles:view','applications:view','visitorApplications:view','owners:view','gates:view','gateControl:operate','cameras:view','accessRules:view','models:view','recognitionLogs:view','reports:view','incidents:view','incidents:manage','profile:view'],
-    'Gate Operator': ['dashboard:view','monitoring:view','vehicles:view','applications:view','visitorApplications:view','owners:view','gates:view','gateControl:operate','cameras:view','accessRules:view','models:view','recognitionLogs:view','reports:view','incidents:view','incidents:report','profile:view'],
-    'Viewer': ['dashboard:view','monitoring:view','vehicles:view','applications:view','visitorApplications:view','owners:view','gates:view','cameras:view','accessRules:view','models:view','recognitionLogs:view','reports:view','incidents:view','profile:view'],
-  }),
+  rbacVersion: 2,
+  rolePermissions: structuredClone(DEFAULT_ROLE_PERMISSIONS),
   vehicles: allVehicles, owners, applications, visitorApplications, gates, cameras,
   accessRules: [
     { id: 'AR-001', name: 'Main entrance resident access', vehicleId: 'VH-001', gateId: 'GT-01', days: ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'], startTime: '00:00', endTime: '23:59', expires: day(210), active: true, autoApproval: true },

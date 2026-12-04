@@ -50,6 +50,8 @@ export function GateDetails() {
               <DetailField label="Entries Today" value={gate.entriesToday} />
               <DetailField label="Barrier" value={gate.barrier} />
               <DetailField label="Mode" value={gate.mode} />
+              <DetailField label="Safety Sensor" value={gate.safetySensorStatus} />
+              <DetailField label="Vehicle Presence" value={gate.vehiclePresenceDetected ? 'Detected' : 'Clear'} />
               <DetailField label="Status" value={<Badge value={gate.status} />} />
               <DetailField label="Last Activity" value={new Date(gate.lastActivity).toLocaleString('en-PH', { timeZone: 'Asia/Manila' })} />
             </DetailGrid>

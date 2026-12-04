@@ -17,6 +17,11 @@ export interface SessionData {
 export const SESSION_KEY = 'gatevision.session'
 export const REMEMBER_KEY = 'gatevision.rememberedEmail'
 export const SESSION_TTL_MS = 8 * 60 * 60 * 1000
+export const SESSION_EVENT = 'gatevision:session-changed'
+
+function notifySessionChanged() {
+  if (typeof window !== 'undefined') window.dispatchEvent(new Event(SESSION_EVENT))
+}
 
 export function getSession(): SessionData | null {
   try {
@@ -42,10 +47,12 @@ export function setSession(user: SessionUser, remember?: boolean) {
     remember,
   }
   localStorage.setItem(SESSION_KEY, JSON.stringify(session))
+  notifySessionChanged()
 }
 
 export function clearSession() {
   localStorage.removeItem(SESSION_KEY)
+  notifySessionChanged()
 }
 
 export function getCurrentSessionUser(): SessionUser | null {

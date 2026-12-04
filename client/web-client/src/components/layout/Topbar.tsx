@@ -1,10 +1,14 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
-import { Bell, ChevronDown, LogOut, Menu, PanelLeft, Search, Settings, UserCircle } from 'lucide-react'
+import { Bell, Check, ChevronDown, LogOut, Menu, PanelLeft, Search, Settings, UserCircle } from 'lucide-react'
 import { Dropdown, DropdownItem, DropdownLabel, DropdownSeparator } from '@/components/ui/Dropdown'
 import { Input } from '@/components/ui/Field'
 import { useApp } from '@/context/AppContext'
 import { usePermissions } from '@/hooks/usePermissions'
+import { setSession } from '@/auth/session'
+import { hasPermission as hasRolePermission } from '@/auth/permissions'
+import { useToast } from '@/components/ui/Toast'
+import type { Permission, UserRole } from '@/types'
 
 const titles: Record<string, string> = {
   '/dashboard': 'Dashboard',
@@ -26,6 +30,38 @@ const titles: Record<string, string> = {
   '/system/roles': 'Roles & Permissions',
   '/system/settings': 'System Settings',
   '/profile': 'Profile',
+}
+
+const ROUTE_PERMISSIONS: Array<{ path: string; permission: Permission }> = [
+  { path: '/dashboard', permission: 'dashboard:view' },
+  { path: '/monitoring', permission: 'monitoring:view' },
+  { path: '/vehicles', permission: 'vehicles:view' },
+  { path: '/applications', permission: 'applications:view' },
+  { path: '/visitor-applications', permission: 'visitorApplications:view' },
+  { path: '/owners', permission: 'owners:view' },
+  { path: '/gates', permission: 'gates:view' },
+  { path: '/cameras', permission: 'cameras:view' },
+  { path: '/access-rules', permission: 'accessRules:view' },
+  { path: '/ai/models', permission: 'models:view' },
+  { path: '/ai/logs', permission: 'recognitionLogs:view' },
+  { path: '/ai/configuration', permission: 'settings:view' },
+  { path: '/reports', permission: 'reports:view' },
+  { path: '/security/incidents', permission: 'incidents:view' },
+  { path: '/security/audit', permission: 'auditLogs:view' },
+  { path: '/system/admins', permission: 'users:view' },
+  { path: '/system/roles', permission: 'roles:manage' },
+  { path: '/system/settings', permission: 'settings:view' },
+  { path: '/profile', permission: 'profile:view' },
+]
+
+function canAccessPath(data: Parameters<typeof hasRolePermission>[0], role: UserRole | undefined, pathname: string) {
+  const match = ROUTE_PERMISSIONS.find(r => pathname === r.path || pathname.startsWith(`${r.path}/`))
+  if (!match) return true
+  return hasRolePermission(data, role, match.permission)
+}
+
+function firstAuthorizedPath(data: Parameters<typeof hasRolePermission>[0], role: UserRole | undefined) {
+  return ROUTE_PERMISSIONS.find(r => hasRolePermission(data, role, r.permission))?.path || '/login'
 }
 
 function initials(name?: string) {
@@ -51,8 +87,9 @@ export function Topbar({
 }) {
   const location = useLocation()
   const navigate = useNavigate()
-  const { data, setData } = useApp()
+  const { data, setData, audit } = useApp()
   const { user, hasPermission } = usePermissions()
+  const { toast } = useToast()
   const [query, setQuery] = useState('')
   const [open, setOpen] = useState(false)
 
@@ -97,6 +134,24 @@ export function Topbar({
   }, [searchResults])
 
   const markAllRead = () => setData(prev => ({ ...prev, notifications: prev.notifications.map(n => ({ ...n, read: true })) }))
+
+  const canSwitchAccount = !import.meta.env.PROD
+  const switchableAccounts = useMemo(
+    () => data.admins.filter(a => a.status === 'Active'),
+    [data.admins]
+  )
+
+  const handleSwitchAccount = (accountId: string) => {
+    const account = data.admins.find(a => a.id === accountId)
+    if (!account || account.id === user?.id) return
+    setSession({ id: account.id, name: account.name, email: account.email, role: account.role, status: account.status })
+    audit('Switched account (simulation)', 'Authentication', `Switched to ${account.name} (${account.role})`, 'Success', account.id)
+    toast('Account switched', 'info', `Now viewing as ${account.name} (${account.role})`)
+    const nextPath = canAccessPath(data, account.role, location.pathname)
+      ? location.pathname
+      : firstAuthorizedPath(data, account.role)
+    if (nextPath !== location.pathname) navigate(nextPath, { replace: true })
+  }
 
   return (
     <header className="sticky top-0 z-30 flex h-16 items-center gap-3 border-b border-slate-200 bg-white/95 px-4 backdrop-blur sm:px-6">
@@ -199,6 +254,7 @@ export function Topbar({
         </Dropdown>
 
         <Dropdown
+          className="w-72"
           trigger={
             <button
               type="button"
@@ -216,6 +272,36 @@ export function Topbar({
             <span className="block text-sm font-medium text-slate-900">{user?.name}</span>
             <span className="block text-xs font-normal text-slate-500">{user?.role}</span>
           </DropdownLabel>
+          {canSwitchAccount && switchableAccounts.length > 0 && (
+            <>
+              <DropdownSeparator />
+              <DropdownLabel className="text-[11px] uppercase tracking-wide text-slate-400">Switch Account (Simulation)</DropdownLabel>
+              <div className="max-h-64 overflow-y-auto">
+                {switchableAccounts.map(account => {
+                  const selected = account.id === user?.id
+                  return (
+                    <DropdownItem
+                      key={account.id}
+                      onClick={() => handleSwitchAccount(account.id)}
+                      className={selected ? 'bg-slate-50' : undefined}
+                    >
+                      <div className="flex w-full items-center gap-3">
+                        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-slate-100 text-[11px] font-semibold text-slate-700">
+                          {initials(account.name)}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-sm font-medium text-slate-900">{account.name}</p>
+                          <p className="truncate text-xs text-slate-500">{account.role}</p>
+                        </div>
+                        {selected && <Check className="h-4 w-4 shrink-0 text-blue-600" />}
+                      </div>
+                    </DropdownItem>
+                  )
+                })}
+              </div>
+            </>
+          )}
+          <DropdownSeparator />
           <DropdownItem onClick={() => navigate('/profile')}>
             <UserCircle className="h-4 w-4" /> Profile
           </DropdownItem>

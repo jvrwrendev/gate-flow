@@ -21,7 +21,11 @@ export function VisitorApplicationDetails() {
   const { data, setData, audit } = useApp()
   const { toast } = useToast()
   const { can } = usePermissions()
-  const canManage = can('visitorApplications:manage')
+  const canManageAny = can('visitorApplications:manage') || can('visitorApplications:verify') || can('visitorApplications:approve') || can('visitorApplications:reject')
+  const canReview = can('visitorApplications:manage') || can('visitorApplications:verify')
+  const canApprove = can('visitorApplications:manage') || can('visitorApplications:approve')
+  const canRejectAction = can('visitorApplications:manage') || can('visitorApplications:reject')
+  const canManage = canManageAny
   const [confirm, setConfirm] = useState<'approve' | 'reject' | 'review' | 'complete' | null>(null)
   const [remarks, setRemarks] = useState('')
 
@@ -65,6 +69,11 @@ export function VisitorApplicationDetails() {
   }
 
   const act = () => {
+    if ((confirm === 'review' && !canReview) || (confirm === 'approve' && !canApprove) || (confirm === 'reject' && !canRejectAction) || (confirm === 'complete' && !canManage)) {
+      toast('Permission denied', 'error', 'You are not authorized to perform this action.')
+      setConfirm(null)
+      return
+    }
     const ts = new Date().toISOString()
     if (confirm === 'review') {
       patchApp(app, a => ({ ...a, status: 'Under Review', reviewedAt: ts, remarks: remarks || a.remarks, timeline: [...a.timeline, { id: uid('VAT'), status: 'Under Review', label: 'Marked under review', description: remarks || 'Application is being reviewed by admin.', timestamp: ts, actor: 'System Admin' }] }))
@@ -105,10 +114,10 @@ export function VisitorApplicationDetails() {
       description={app.reference}
       actions={<div className="flex flex-wrap items-center gap-2">
         <Badge value={app.status} />
-        {canManage && app.status === 'Pending' && <Button variant="outline" onClick={() => setConfirm('review')}><Clock3 className="h-4 w-4" />Under Review</Button>}
-        {canManage && (app.status === 'Pending' || app.status === 'Under Review') && <>
-          <Button variant="success" onClick={() => setConfirm('approve')}><CheckCircle2 className="h-4 w-4" />Approve</Button>
-          <Button variant="destructive" onClick={() => setConfirm('reject')}><XCircle className="h-4 w-4" />Reject</Button>
+        {canReview && app.status === 'Pending' && <Button variant="outline" onClick={() => setConfirm('review')}><Clock3 className="h-4 w-4" />Under Review</Button>}
+        {(canApprove || canRejectAction) && (app.status === 'Pending' || app.status === 'Under Review') && <>
+          {canApprove && <Button variant="success" onClick={() => setConfirm('approve')}><CheckCircle2 className="h-4 w-4" />Approve</Button>}
+          {canRejectAction && <Button variant="destructive" onClick={() => setConfirm('reject')}><XCircle className="h-4 w-4" />Reject</Button>}
         </>}
         {canManage && app.status === 'Approved' && <Button variant="outline" onClick={() => setConfirm('complete')}>Mark Completed</Button>}
         <Button variant="outline" onClick={() => navigate('/visitor-applications')}><ArrowLeft className="h-4 w-4" />Back</Button>

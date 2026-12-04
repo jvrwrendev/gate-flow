@@ -73,7 +73,7 @@ export default function App() {
         <Route path="/security/audit" element={<RequirePermission permission="auditLogs:view"><AuditLogs /></RequirePermission>} />
         <Route path="/system/admins" element={<RequirePermission permission="users:view"><AdminUsers /></RequirePermission>} />
         <Route path="/system/admins/:id" element={<RequirePermission permission="users:view"><UserDetails /></RequirePermission>} />
-        <Route path="/system/roles" element={<RequirePermission permission="roles:view"><RolesPermissions /></RequirePermission>} />
+        <Route path="/system/roles" element={<RequirePermission permission="roles:manage"><RolesPermissions /></RequirePermission>} />
         <Route path="/system/settings" element={<RequirePermission permission="settings:view"><Settings /></RequirePermission>} />
         <Route path="/profile" element={<RequirePermission permission="profile:view"><Profile /></RequirePermission>} />
       </Route>

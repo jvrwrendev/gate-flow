@@ -35,29 +35,46 @@ function normalizeData(data: AppData): AppData {
   return data
 }
 
+const RBAC_VERSION = 2
+
 function loadData(): AppData {
   try {
     const stored = localStorage.getItem(STORAGE_KEY) || localStorage.getItem(LEGACY_KEY)
     if (!stored) return cloneSeed()
     const parsed = JSON.parse(stored) as AppData
     if (!parsed.vehicles || !parsed.settings || !parsed.gates) return cloneSeed()
-    if (!parsed.rolePermissions) {
+    if (!parsed.rolePermissions || parsed.rbacVersion !== RBAC_VERSION) {
+      // Reset stale/legacy role permissions to the current RBAC defaults.
       parsed.rolePermissions = structuredClone(DEFAULT_ROLE_PERMISSIONS)
+      parsed.rbacVersion = RBAC_VERSION
     } else {
-      // Merge newly added default permissions for upgrades without overwriting explicit removals beyond defaults.
+      // Merge newly added default permissions for upgrades without overwriting explicit removals.
       for (const role of Object.keys(DEFAULT_ROLE_PERMISSIONS) as (keyof typeof DEFAULT_ROLE_PERMISSIONS)[]) {
         const defaults = DEFAULT_ROLE_PERMISSIONS[role]
         const current = parsed.rolePermissions[role] || []
         const merged = new Set(current)
-        for (const perm of defaults) {
-          if (perm.startsWith('visitorApplications:')) merged.add(perm)
-        }
+        for (const perm of defaults) merged.add(perm)
         parsed.rolePermissions[role] = Array.from(merged) as any
       }
     }
     if (!Array.isArray(parsed.visitorApplications) || parsed.visitorApplications.length === 0) {
       parsed.visitorApplications = structuredClone(mockData.visitorApplications)
     }
+    parsed.applications = (parsed.applications || []).map((app: any) => {
+      const legacyStatus = app.status === 'Pending' ? 'Pending Verification' : app.status
+      return {
+        ...app,
+        status: legacyStatus,
+        remarks: app.remarks || '',
+        purpose: app.purpose || 'Vehicle registration',
+      }
+    })
+    parsed.gates = (parsed.gates || []).map((gate: any) => ({
+      ...gate,
+      vehiclePresenceDetected: typeof gate.vehiclePresenceDetected === 'boolean' ? gate.vehiclePresenceDetected : false,
+      safetySensorStatus: gate.safetySensorStatus || 'Clear',
+      lastSensorUpdate: gate.lastSensorUpdate || gate.lastActivity || new Date().toISOString(),
+    }))
     if (parsed.admins) {
       const seedAdminsById = new Map(mockData.admins.map(a => [a.id, a]))
       const seedAdminsByEmail = new Map(mockData.admins.map(a => [a.email.toLowerCase(), a]))

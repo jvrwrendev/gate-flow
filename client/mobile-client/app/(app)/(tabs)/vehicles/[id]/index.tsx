@@ -51,10 +51,10 @@ export default function VehicleDetailScreen() {
     );
   }
 
-  if (error) {
+  if (error || vehicle.ownerId !== user?.id) {
     return (
       <Screen>
-        <ErrorState onRetry={refetch} />
+        <ErrorState message={error instanceof Error ? error.message : error || 'You do not have access to this vehicle.'} onRetry={refetch} />
       </Screen>
     );
   }

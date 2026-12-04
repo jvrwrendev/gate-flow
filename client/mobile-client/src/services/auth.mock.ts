@@ -36,6 +36,7 @@ export async function register(payload: RegisterPayload): Promise<AuthSession> {
     phone: payload.phone,
     unit: payload.unit,
     avatarUrl: undefined,
+    role: 'Mobile User',
     notificationPrefs: {
       approvals: true,
       entryExit: true,

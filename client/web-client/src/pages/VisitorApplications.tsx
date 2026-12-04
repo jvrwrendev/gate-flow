@@ -24,7 +24,11 @@ export function VisitorApplications() {
   const { data, setData, audit } = useApp()
   const { toast } = useToast()
   const { can } = usePermissions()
-  const canManage = can('visitorApplications:manage')
+  const canManageAny = can('visitorApplications:manage') || can('visitorApplications:verify') || can('visitorApplications:approve') || can('visitorApplications:reject')
+  const canReview = can('visitorApplications:manage') || can('visitorApplications:verify')
+  const canApprove = can('visitorApplications:manage') || can('visitorApplications:approve')
+  const canReject = can('visitorApplications:manage') || can('visitorApplications:reject')
+  const canManage = canManageAny
   const [tab, setTab] = useState<TabValue>('All')
   const [search, setSearch] = useState('')
   const [confirm, setConfirm] = useState<{ id: string; action: 'approve' | 'reject' | 'review' | 'complete' } | null>(null)
@@ -157,10 +161,10 @@ export function VisitorApplications() {
         { key: 'schedule', header: 'Visit Schedule', render: a => <div className="text-xs text-slate-600"><div>{new Date(a.visitStart).toLocaleString('en-PH', { timeZone: 'Asia/Manila', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</div><div className="text-slate-400">to {new Date(a.visitEnd).toLocaleString('en-PH', { timeZone: 'Asia/Manila', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</div></div>, value: a => a.visitStart },
         { key: 'status', header: 'Status', render: a => <Badge value={a.status} /> },
         { key: 'actions', header: 'Actions', sortable: false, render: a => <div className="flex gap-1" onClick={e => e.stopPropagation()}>
-          {canManage && a.status === 'Pending' && <Button size="sm" variant="outline" onClick={() => setConfirm({ id: a.id, action: 'review' })}><Clock3 className="h-3.5 w-3.5" />Review</Button>}
-          {canManage && (a.status === 'Pending' || a.status === 'Under Review') && <>
-            <Button size="sm" variant="success" onClick={() => setConfirm({ id: a.id, action: 'approve' })}><CheckCircle2 className="h-3.5 w-3.5" />Approve</Button>
-            <Button size="sm" variant="destructive" onClick={() => setConfirm({ id: a.id, action: 'reject' })}><XCircle className="h-3.5 w-3.5" />Reject</Button>
+          {canReview && a.status === 'Pending' && <Button size="sm" variant="outline" onClick={() => setConfirm({ id: a.id, action: 'review' })}><Clock3 className="h-3.5 w-3.5" />Review</Button>}
+          {(canApprove || canReject) && (a.status === 'Pending' || a.status === 'Under Review') && <>
+            {canApprove && <Button size="sm" variant="success" onClick={() => setConfirm({ id: a.id, action: 'approve' })}><CheckCircle2 className="h-3.5 w-3.5" />Approve</Button>}
+            {canReject && <Button size="sm" variant="destructive" onClick={() => setConfirm({ id: a.id, action: 'reject' })}><XCircle className="h-3.5 w-3.5" />Reject</Button>}
           </>}
           {canManage && a.status === 'Approved' && <Button size="sm" variant="outline" onClick={() => setConfirm({ id: a.id, action: 'complete' })}>Complete</Button>}
           <Button size="icon" variant="ghost" onClick={() => navigate(`/visitor-applications/${a.id}`)}><Eye className="h-4 w-4" /></Button>

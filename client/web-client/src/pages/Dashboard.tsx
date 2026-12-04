@@ -17,7 +17,7 @@ export function Dashboard() {
     log => log.decision === 'DENIED' && new Date(log.timestamp).toDateString() === new Date().toDateString()
   ).length
   const authorized = data.vehicles.filter(vehicle => vehicle.status === 'Authorized').length
-  const pending = data.applications.filter(application => application.status === 'Pending').length
+  const pending = data.applications.filter(application => application.status === 'Pending Verification' || application.status === 'Pending Approval').length
   const activeGates = data.gates.filter(gateItem => gateItem.status === 'Online').length
   const recent = data.recognitionLogs.slice(0, 5)
   const visitorApps = data.visitorApplications || []
