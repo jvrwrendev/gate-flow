@@ -1,5 +1,5 @@
 export type Status = 'Active' | 'Inactive' | 'Online' | 'Offline'
-export type VehicleType = 'Sedan' | 'SUV' | 'Pickup' | 'Van' | 'Motorcycle' | 'Tricycle' | 'Bus' | 'Truck'
+export type VehicleType = 'Car' | 'Sedan' | 'SUV' | 'Pickup' | 'Van' | 'Motorcycle' | 'Tricycle' | 'Bus' | 'Truck' | 'Jeepney'
 export type VehicleColor = 'White' | 'Black' | 'Silver' | 'Gray' | 'Red' | 'Blue' | 'Green' | 'Brown' | 'Other'
 export type AccessDecision = 'AUTHORIZED' | 'DENIED' | 'NEEDS REVIEW'
 export type UserRole = 'Super Admin' | 'System Admin' | 'Security Personnel' | 'Gate Operator' | 'Viewer'

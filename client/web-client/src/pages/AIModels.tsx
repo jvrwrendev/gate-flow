@@ -1,53 +1,80 @@
-import { useRef, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
-import { FileUp, Play, Shield, Upload } from 'lucide-react'
-import { useApp } from '@/context/AppContext'
-import { useToast } from '@/components/ui/Toast'
+import { useEffect, useState } from 'react'
+import { RefreshCw, ShieldCheck, AlertCircle } from 'lucide-react'
 import { Badge } from '@/components/ui/Badge'
 import { Button } from '@/components/ui/Button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card'
-import { Dialog, DialogContent, DialogFooter } from '@/components/ui/Dialog'
-import { Sheet, SheetContent, SheetFooter } from '@/components/ui/Sheet'
-import { Field, Input, Select } from '@/components/ui/Field'
 import { PageHeader } from '@/components/shared/PageHeader'
-import type { AIModel } from '@/types'
+import { detectionApi, type AiModelRow } from '@/services/detectionApi'
 
-const categories = ['Vehicle Detection','License Plate Recognition','Vehicle Classification','Vehicle Color Recognition'] as const
+const MODEL_URL = 'https://universe.roboflow.com/thesis-vdkcz/vehicle-classification-philippines'
+
 export function AIModels() {
-  const navigate = useNavigate()
-  const { data, setData, audit } = useApp(); const { toast } = useToast()
-  const [uploadOpen, setUploadOpen] = useState(false); const [testModel, setTestModel] = useState<AIModel | null>(null); const [fileName, setFileName] = useState('')
-  const [form, setForm] = useState({ name: '', category: categories[0], version: 'v1.0.0' })
-  const fileRef = useRef<HTMLInputElement>(null)
-  const toggleStatus = (model: AIModel) => { const next = model.status === 'Active' ? 'Inactive' : 'Active'; setData(prev => ({ ...prev, models: prev.models.map(m => m.id === model.id ? { ...m, status: next } : m) })); audit(`${next === 'Active' ? 'Activated' : 'Deactivated'} model`, 'AI Models', model.name); toast(`Model ${next.toLowerCase()}`, 'success', model.name) }
-  const upload = () => { if (!form.name.trim()) return; const record: AIModel = { id: `MDL-${Date.now().toString().slice(-4)}`, category: form.category, name: form.name, version: form.version, status: 'Inactive', accuracy: 0, lastUpdated: new Date().toISOString().slice(0,10), size: fileName ? 'Uploaded file' : '24.0 MB', description: 'Uploaded model package awaiting validation.', metricLabel: 'Validation accuracy' }; setData(prev => ({ ...prev, models: [record, ...prev.models] })); audit('Uploaded model','AI Models',record.name); toast('Model uploaded (simulated)','success',record.name); setUploadOpen(false); setFileName('') }
+  const [models, setModels] = useState<AiModelRow[]>([])
+  const [runtime, setRuntime] = useState<any>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [loading, setLoading] = useState(true)
+
+  const load = async () => {
+    setLoading(true)
+    try {
+      const res = await detectionApi.models()
+      setModels(res.models || [])
+      setRuntime(res.runtime || null)
+      setError(null)
+    } catch (e: any) {
+      setError(e?.message || 'Failed to load AI model status')
+    } finally { setLoading(false) }
+  }
+  useEffect(() => { void load() }, [])
+
   return <div className="space-y-5">
-    <PageHeader title="AI Model Management" description="Manage recognition model packages, versions, activation, and simulated tests. No real training or inference is performed." actions={<Button onClick={() => setUploadOpen(true)}><Upload className="h-4 w-4" />Upload Model</Button>} />
-    <div className="grid gap-4 xl:grid-cols-2">{data.models.map(model => <Card key={model.id}><CardHeader><div><CardTitle>{model.name}</CardTitle><p className="mt-1 text-xs text-slate-500">{model.category} · {model.version}</p></div><Badge value={model.status} /></CardHeader><CardContent className="space-y-4">
-      <p className="text-sm leading-6 text-slate-600">{model.description}</p>
-      <div className="grid grid-cols-2 gap-3 text-sm">{[['Accuracy', `${model.accuracy.toFixed(1)}%`],['Metric', model.metricLabel],['Size', model.size],['Updated', model.lastUpdated]].map(([k,v])=><div key={k} className="rounded-lg border border-slate-100 bg-slate-50/70 p-3"><p className="text-[11px] font-semibold uppercase tracking-[.08em] text-slate-500">{k}</p><p className="mt-1 font-medium text-slate-900">{v}</p></div>)}</div>
-      <div className="flex flex-wrap gap-2"><Button size="sm" variant="outline" onClick={() => navigate(`/ai/models/${model.id}`)}><Shield className="h-4 w-4" />Details</Button><Button size="sm" variant="outline" onClick={() => setTestModel(model)}><Play className="h-4 w-4" />Test</Button><Button size="sm" variant={model.status==='Active'?'destructive':'success'} onClick={() => toggleStatus(model)}>{model.status==='Active'?'Deactivate':'Activate'}</Button></div>
-      <p className="text-[11px] text-slate-400">Metrics are mock data for demonstration only.</p>
-    </CardContent></Card>)}</div>
-    <Sheet open={uploadOpen} onOpenChange={setUploadOpen}>
-      <SheetContent title="Upload Model Package" description="Upload a model package for simulated management.">
-        <div className="flex h-full flex-col">
-          <div className="flex-1 space-y-4 p-6">
-            <Field label="Model Name"><Input value={form.name} onChange={e=>setForm({...form,name:e.target.value})} /></Field>
-            <Field label="Category"><Select value={form.category} onChange={e=>setForm({...form,category:e.target.value as any})} options={categories.map(v=>({value:v,label:v}))} /></Field>
-            <Field label="Version"><Input value={form.version} onChange={e=>setForm({...form,version:e.target.value})} /></Field>
-            <Field label="Model File (simulated)">
-              <input ref={fileRef} type="file" className="form-input" onChange={e=>setFileName(e.target.files?.[0]?.name || '')} />
-              <p className="mt-1 text-xs text-slate-500">{fileName || 'No file selected. Upload is simulated and no file is processed.'}</p>
-            </Field>
-          </div>
-          <SheetFooter>
-            <Button variant="outline" onClick={()=>setUploadOpen(false)}>Cancel</Button>
-            <Button onClick={upload}><FileUp className="h-4 w-4" />Upload</Button>
-          </SheetFooter>
+    <PageHeader title="AI Model Management" description="Real vehicle detection model configuration (Roboflow hosted inference). No fake detection results." actions={<Button variant="outline" onClick={load}><RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />Refresh</Button>} />
+
+    <Card>
+      <CardHeader>
+        <div>
+          <CardTitle>Roboflow Vehicle Classification (Philippines)</CardTitle>
+          <p className="mt-1 text-xs text-slate-500">Pretrained model integrated via backend inference provider.</p>
         </div>
-      </SheetContent>
-    </Sheet>
-    <Dialog open={!!testModel} onOpenChange={()=>setTestModel(null)}><DialogContent title="Test Model (Simulated)" description={testModel?.name}><div className="space-y-4 p-6"><div className="rounded-lg border border-blue-100 bg-blue-50 p-4 text-sm text-blue-800">This test uses mock sample data. No real inference is executed.</div><div className="grid gap-3 sm:grid-cols-2 text-sm">{[['Sample Plate','NBC 1234'],['Sample Type','SUV'],['Sample Color','White'],['Result Confidence','94.2%'],['Decision','AUTHORIZED']].map(([k,v])=><div key={k} className="rounded-lg border border-slate-100 bg-slate-50 p-3"><p className="text-[11px] font-semibold uppercase tracking-[.08em] text-slate-500">{k}</p><p className="mt-1 font-medium text-slate-900">{v}</p></div>)}</div><DialogFooter><Button onClick={()=>{toast('Model test completed (simulated)','success',testModel?.name);setTestModel(null)}}>Complete Test</Button></DialogFooter></div></DialogContent></Dialog>
+        <Badge variant={runtime?.ok ? 'success' : 'warning'}>{runtime?.ok ? 'Connected' : 'Not Connected'}</Badge>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        {error && <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800 flex gap-2"><AlertCircle className="h-4 w-4 mt-0.5" />{error}</div>}
+        <div className="grid grid-cols-2 gap-3 text-sm md:grid-cols-4">
+          {[['Provider', runtime?.provider || 'roboflow'],['Model ID', runtime?.detail?.includes('/') ? runtime.detail.split(' for ')[1]?.split(' via')[0] || 'vehicle-classification-philippines' : 'vehicle-classification-philippines'],['Supported Classes', (runtime?.supportedClasses || ['Bus','Car','Jeepney','Motorcycle','Tricycle','Truck','Van']).join(', ')],['Confidence Threshold', runtime?.confidenceThreshold != null ? `${Math.round(runtime.confidenceThreshold*100)}%` : '—']].map(([k,v]) => (
+            <div key={String(k)} className="rounded-lg border border-slate-100 bg-slate-50/70 p-3"><p className="text-[11px] font-semibold uppercase tracking-[.08em] text-slate-500">{k}</p><p className="mt-1 font-medium text-slate-900 break-words">{String(v)}</p></div>
+          ))}
+        </div>
+        <div className="rounded-lg border border-slate-200 bg-white p-4 text-sm text-slate-700 space-y-2">
+          <p><span className="font-medium">Model reference:</span> <a className="text-blue-700 underline" href={MODEL_URL} target="_blank" rel="noreferrer">{MODEL_URL}</a></p>
+          <p><span className="font-medium">Runtime status:</span> {runtime?.detail || 'Unknown'}</p>
+          <p><span className="font-medium">Capabilities:</span> Vehicle class detection only (Bus, Car, Jeepney, Motorcycle, Tricycle, Truck, Van). No license plate recognition. No vehicle color detection.</p>
+        </div>
+        <p className="text-[11px] text-slate-500">API key and model settings are stored in backend environment variables. The frontend never receives the private Roboflow API key.</p>
+      </CardContent>
+    </Card>
+
+    <Card>
+      <CardHeader><CardTitle>Configured Models (Database)</CardTitle></CardHeader>
+      <CardContent>
+        {models.length === 0 ? <p className="text-sm text-slate-500">No model records found. Start the API server to seed the default model record.</p> : (
+          <div className="space-y-3">
+            {models.map(m => (
+              <div key={m.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 p-4">
+                <div>
+                  <p className="font-medium text-slate-900">{m.model_id} <span className="text-slate-400">v{m.version}</span></p>
+                  <p className="text-xs text-slate-500">{m.provider} · workspace: {m.workspace || '—'} · classes: {(() => { try { return JSON.parse(m.supported_classes).join(', ') } catch { return m.supported_classes } })()}</p>
+                </div>
+                <Badge variant={m.status === 'Active' ? 'success' : 'secondary'}>{m.status}</Badge>
+              </div>
+            ))}
+          </div>
+        )}
+        <div className="mt-4 flex items-start gap-2 text-xs text-slate-500">
+          <ShieldCheck className="mt-0.5 h-4 w-4 text-slate-400" />
+          <span>Local YOLO provider is supported by configuration contract (<code>AI_PROVIDER=local_yolo</code>) but requires a local runtime adapter implementation.</span>
+        </div>
+      </CardContent>
+    </Card>
   </div>
 }

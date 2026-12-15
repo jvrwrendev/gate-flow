@@ -1,390 +1,485 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { Maximize2, Minimize2, Pause, Play, RefreshCw, VideoOff, WifiOff } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Maximize2, Minimize2, RefreshCw, VideoOff, WifiOff, ScanSearch, AlertCircle, Play, Square, Cpu, Camera as CameraIcon } from 'lucide-react'
 import { useApp } from '@/context/AppContext'
 import { useToast } from '@/components/ui/Toast'
 import { Badge } from '@/components/ui/Badge'
 import { Button } from '@/components/ui/Button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card'
-import { CameraSimulation } from '@/components/shared/CameraSimulation'
+import { Select } from '@/components/ui/Field'
 import { PageHeader } from '@/components/shared/PageHeader'
 import { cn, formatTime } from '@/lib/utils'
-import type { Camera, RecognitionLog } from '@/types'
+import { detectionApi, type DetectionEvent, type DetectionBox } from '@/services/detectionApi'
+import { useDetectionFeed } from '@/hooks/useDetectionFeed'
 
 type CameraRole = 'entrance' | 'exit'
-
-interface CameraPanelState {
-  running: boolean
-  current: RecognitionLog | null
-  history: RecognitionLog[]
-  refreshing: boolean
-  refreshKey: number
-  videoError: boolean
-  fullscreen: boolean
+type SourceType = 'usb-browser' | 'http-snapshot' | 'rtsp'
+type MonitorCamera = {
+  id: string; name: string; location: string; gateId: string; status: string
+  sourceUrl: string; sourceType: SourceType; enabled: boolean; runtime: any
 }
-
-function createPanelState(logs: RecognitionLog[]): CameraPanelState {
-  return {
-    running: false,
-    current: logs[0] ?? null,
-    history: logs.slice(0, 6),
-    refreshing: false,
-    refreshKey: 0,
-    videoError: false,
-    fullscreen: false,
-  }
-}
-
-function pickRandom<T>(items: T[]): T | undefined {
-  if (!items.length) return undefined
-  return items[Math.floor(Math.random() * items.length)]
-}
-
-function roleForCamera(camera: Camera | undefined, index: number): CameraRole {
-  if (camera?.id === 'CAM-01' || /entrance/i.test(camera?.name ?? '')) return 'entrance'
-  if (camera?.id === 'CAM-02' || /exit/i.test(camera?.name ?? '')) return 'exit'
+function roleForCamera(camera: { id: string; name: string } | undefined, index: number): CameraRole {
+  if (!camera) return index === 0 ? 'entrance' : 'exit'
+  if (camera.id === 'CAM-01' || /entrance/i.test(camera.name)) return 'entrance'
+  if (camera.id === 'CAM-02' || /exit/i.test(camera.name)) return 'exit'
   return index === 0 ? 'entrance' : 'exit'
 }
-
-function roleLabel(role: CameraRole) {
-  return role === 'entrance' ? 'Entrance Camera' : 'Exit Camera'
+function roleLabel(role: CameraRole) { return role === 'entrance' ? 'Entrance Camera' : 'Exit Camera' }
+function fmt(iso?: string | null) {
+  if (!iso) return '—'
+  const d = new Date(iso); if (Number.isNaN(d.getTime())) return '—'
+  return d.toLocaleString('en-PH', { timeZone: 'Asia/Manila', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit' })
+}
+function normalizeSourceType(value: string | undefined): SourceType {
+  const v = (value || '').toLowerCase()
+  if (v === 'usb' || v === 'usb-browser') return 'usb-browser'
+  if (v === 'rtsp') return 'rtsp'
+  return 'http-snapshot'
 }
 
 export function LiveMonitor() {
   const { data } = useApp()
   const { toast } = useToast()
+  const { detections, cameras: apiCameras, health, refresh } = useDetectionFeed({ pollMs: 4000, limit: 50 })
   const [now, setNow] = useState(new Date())
-  const [activeCameraId, setActiveCameraId] = useState<string>('')
-
-  const cameras = useMemo(() => {
-    const byId = new Map(data.cameras.map(c => [c.id, c]))
-    const ordered = [byId.get('CAM-01'), byId.get('CAM-02')].filter(Boolean) as Camera[]
-    if (ordered.length === 2) return ordered
-    return data.cameras.slice(0, 2)
-  }, [data.cameras])
-
-  const logsByCamera = useMemo(() => {
-    const map = new Map<string, RecognitionLog[]>()
-    for (const cam of cameras) {
-      map.set(cam.id, data.recognitionLogs.filter(l => l.cameraId === cam.id))
-    }
-    return map
-  }, [cameras, data.recognitionLogs])
-
-  const [panelStates, setPanelStates] = useState<Record<string, CameraPanelState>>({})
-  const panelStatesRef = useRef(panelStates)
-  panelStatesRef.current = panelStates
+  const [activeCameraId, setActiveCameraId] = useState('')
+  const [busyId, setBusyId] = useState<string | null>(null)
+  const [frameKeys, setFrameKeys] = useState<Record<string, number>>({})
+  const [frameErrors, setFrameErrors] = useState<Record<string, string | null>>({})
+  const [fullscreenId, setFullscreenId] = useState<string | null>(null)
+  const [intervalMs, setIntervalMs] = useState(3000)
+  const [usbDevices, setUsbDevices] = useState<MediaDeviceInfo[]>([])
+  const [usbDeviceIds, setUsbDeviceIds] = useState<Record<string, string>>(() => {
+    try { return JSON.parse(localStorage.getItem('gateguard.usb.deviceIds') || '{}') } catch { return {} }
+  })
+  const [usbStreams, setUsbStreams] = useState<Record<string, MediaStream>>({})
+  const [usbErrors, setUsbErrors] = useState<Record<string, string | null>>({})
+  const [detecting, setDetecting] = useState<Record<string, boolean>>({})
+  const [frameLoading, setFrameLoading] = useState<Record<string, boolean>>({})
   const containerRefs = useRef<Record<string, HTMLDivElement | null>>({})
-  const refreshTimers = useRef<Record<string, number>>({})
+  const videoRefs = useRef<Record<string, HTMLVideoElement | null>>({})
+  const canvasRefs = useRef<Record<string, HTMLCanvasElement | null>>({})
+  const streamRefs = useRef<Record<string, MediaStream>>({})
+  const detectTimers = useRef<Record<string, number>>({})
+  const analyzing = useRef<Record<string, boolean>>({})
+  const mounted = useRef(true)
+
+  const cameras = useMemo<MonitorCamera[]>(() => {
+    if (apiCameras.length) return apiCameras.map(c => ({
+      id: c.id, name: c.name, location: c.location, gateId: c.gate_id,
+      status: c.last_status || 'Unknown', sourceUrl: c.source_url,
+      sourceType: normalizeSourceType(c.source_type), enabled: Boolean(c.enabled), runtime: c.runtime,
+    }))
+    return data.cameras.map(c => ({
+      id: c.id, name: c.name, location: c.location, gateId: c.gateId, status: c.status,
+      sourceUrl: '', sourceType: 'http-snapshot' as SourceType, enabled: true, runtime: null,
+    }))
+  }, [apiCameras, data.cameras])
+
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
+  useEffect(() => { const t = window.setInterval(() => setNow(new Date()), 1000); return () => window.clearInterval(t) }, [])
+  useEffect(() => { if (!activeCameraId && cameras[0]) setActiveCameraId(cameras[0].id) }, [activeCameraId, cameras])
 
   useEffect(() => {
-    const t = window.setInterval(() => setNow(new Date()), 1000)
-    return () => window.clearInterval(t)
-  }, [])
-
-  useEffect(() => {
-    setPanelStates(prev => {
-      const next: Record<string, CameraPanelState> = {}
-      for (const cam of cameras) {
-        const logs = logsByCamera.get(cam.id) ?? []
-        const existing = prev[cam.id]
-        next[cam.id] = existing ? { ...existing, current: existing.current ?? logs[0] ?? null, history: existing.history.length ? existing.history : logs.slice(0, 6) } : createPanelState(logs)
-      }
-      return next
-    })
-    if (!activeCameraId || !cameras.some(c => c.id === activeCameraId)) {
-      setActiveCameraId(cameras[0]?.id ?? '')
+    const onFs = () => {
+      const el = document.fullscreenElement
+      const found = cameras.find(c => containerRefs.current[c.id] === el)
+      setFullscreenId(found?.id ?? null)
     }
-  }, [cameras, logsByCamera, activeCameraId])
-
-  useEffect(() => {
-    const handleFullscreenChange = () => {
-      const activeEl = document.fullscreenElement
-      setPanelStates(prev => {
-        let changed = false
-        const next = { ...prev }
-        for (const cam of cameras) {
-          const isFull = activeEl === containerRefs.current[cam.id]
-          if (next[cam.id] && next[cam.id].fullscreen !== isFull) {
-            next[cam.id] = { ...next[cam.id], fullscreen: isFull }
-            changed = true
-          }
-        }
-        return changed ? next : prev
-      })
-    }
-    document.addEventListener('fullscreenchange', handleFullscreenChange)
-    return () => document.removeEventListener('fullscreenchange', handleFullscreenChange)
+    document.addEventListener('fullscreenchange', onFs)
+    return () => document.removeEventListener('fullscreenchange', onFs)
   }, [cameras])
 
+  const enumerateUsb = useCallback(async (): Promise<MediaDeviceInfo[]> => {
+    try {
+      if (!navigator.mediaDevices?.enumerateDevices) {
+        if (mounted.current) setUsbDevices([])
+        return []
+      }
+      const devices = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput')
+      if (mounted.current) setUsbDevices(devices)
+      return devices
+    } catch {
+      if (mounted.current) setUsbDevices([])
+      return []
+    }
+  }, [])
+  useEffect(() => { void enumerateUsb(); navigator.mediaDevices?.addEventListener?.('devicechange', enumerateUsb); return () => navigator.mediaDevices?.removeEventListener?.('devicechange', enumerateUsb) }, [enumerateUsb])
+
+  const setUsbDeviceId = (cameraId: string, deviceId: string) => {
+    const next = { ...usbDeviceIds, [cameraId]: deviceId }
+    setUsbDeviceIds(next)
+    try { localStorage.setItem('gateguard.usb.deviceIds', JSON.stringify(next)) } catch { /* ignore */ }
+  }
+
+  const requestUsbPermission = async (cameraId?: string): Promise<MediaDeviceInfo[]> => {
+    if (!navigator.mediaDevices?.getUserMedia) {
+      toast('Camera unavailable', 'error', 'Browser does not support camera access. Use localhost or HTTPS.')
+      return []
+    }
+    try {
+      // Request once so enumerateDevices() returns labeled cameras; stop the probe immediately.
+      const probe = await navigator.mediaDevices.getUserMedia({ video: true, audio: false })
+      probe.getTracks().forEach(t => t.stop())
+      const devices = await enumerateUsb()
+      if (cameraId && devices.length && !usbDeviceIds[cameraId]) setUsbDeviceId(cameraId, devices[0].deviceId)
+      return devices
+    } catch (e: any) {
+      const msg = e?.name === 'NotAllowedError' ? 'Camera permission denied. Allow camera access in browser settings.'
+        : e?.name === 'NotFoundError' ? 'No camera detected. Connect a USB camera and try again.'
+        : e?.message || 'Unable to access camera.'
+      toast('Camera permission error', 'error', msg)
+      return []
+    }
+  }
+
+  const changeUsbDevice = (cameraId: string, deviceId: string) => {
+    setUsbDeviceId(cameraId, deviceId)
+    // Switching devices invalidates the active stream and any running detector for that camera.
+    if (detectTimers.current[cameraId]) { window.clearInterval(detectTimers.current[cameraId]); delete detectTimers.current[cameraId] }
+    setDetecting(p => ({ ...p, [cameraId]: false }))
+    const active = streamRefs.current[cameraId]
+    if (active) { active.getTracks().forEach(t => t.stop()); delete streamRefs.current[cameraId] }
+    setUsbStreams(prev => { const next = { ...prev }; delete next[cameraId]; return next })
+    setUsbErrors(p => ({ ...p, [cameraId]: null }))
+  }
+
+  const assignUsb = async (cameraId: string) => {
+    // Persist the source type first: USB cameras intentionally have no source_url.
+    try {
+      await detectionApi.updateCamera(cameraId, { source_type: 'usb-browser', source_url: '', enabled: 1 })
+      await refresh()
+    } catch (e: any) { toast('Assignment failed', 'error', e?.message); return }
+
+    let devices = usbDevices
+    if (!devices.length || !usbDeviceIds[cameraId]) devices = await requestUsbPermission(cameraId)
+    const selectedId = usbDeviceIds[cameraId] || devices[0]?.deviceId || ''
+    if (selectedId && !usbDeviceIds[cameraId]) setUsbDeviceId(cameraId, selectedId)
+
+    toast(devices.length ? 'USB camera assigned' : 'USB source enabled', 'success',
+      devices.length ? `${cameraId} now uses ${devices.find(d => d.deviceId === selectedId)?.label || 'the selected browser camera'}` : `${cameraId} is set to USB. Connect a camera, then refresh devices.`)
+  }
+
+  const assignNetwork = async (cameraId: string, type: SourceType) => {
+    try {
+      await detectionApi.updateCamera(cameraId, { source_type: type === 'rtsp' ? 'rtsp' : 'http-snapshot', enabled: 1 })
+      toast('Camera source updated', 'success', `${cameraId} set to ${type === 'rtsp' ? 'RTSP' : 'HTTP snapshot'}. Set source_url via API.`)
+      await refresh()
+    } catch (e: any) { toast('Assignment failed', 'error', e?.message) }
+  }
+
+  const startUsbStream = async (cameraId: string): Promise<MediaStream | null> => {
+    if (streamRefs.current[cameraId]?.active) return streamRefs.current[cameraId]
+    if (!navigator.mediaDevices?.getUserMedia) {
+      const msg = 'Browser does not support USB camera access (MediaDevices getUserMedia).'
+      setUsbErrors(p => ({ ...p, [cameraId]: msg })); toast('Camera unavailable', 'error', msg); return null
+    }
+    setUsbErrors(p => ({ ...p, [cameraId]: null }))
+    const deviceId = usbDeviceIds[cameraId]
+    const preferred: MediaStreamConstraints = {
+      video: deviceId ? { deviceId: { exact: deviceId }, width: { ideal: 1280 }, height: { ideal: 720 } } : { width: { ideal: 1280 }, height: { ideal: 720 } },
+      audio: false,
+    }
+    const fallback: MediaStreamConstraints = { video: { width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false }
+
+    let s: MediaStream
+    try {
+      s = await navigator.mediaDevices.getUserMedia(preferred)
+    } catch (e: any) {
+      const name = e?.name || ''
+      // Saved device IDs can become stale after unplug/replug. Retry with the default camera once.
+      if (deviceId && (name === 'NotFoundError' || name === 'OverconstrainedError')) {
+        try {
+          s = await navigator.mediaDevices.getUserMedia(fallback)
+          setUsbDeviceId(cameraId, '')
+        } catch (fallbackError: any) {
+          const msg = fallbackError?.name === 'NotAllowedError' ? 'Camera permission denied. Allow camera access in browser settings.'
+            : fallbackError?.name === 'NotFoundError' ? 'No USB camera detected. Connect a camera and try again.'
+            : fallbackError?.message || 'Unable to start USB camera.'
+          setUsbErrors(p => ({ ...p, [cameraId]: msg }))
+          toast('Camera unavailable', 'error', msg)
+          return null
+        }
+      } else {
+        const msg = name === 'NotAllowedError' ? 'Camera permission denied. Allow camera access in browser settings.'
+          : name === 'NotFoundError' ? 'No USB camera detected. Connect a camera and try again.'
+          : e?.message || 'Unable to start USB camera.'
+        setUsbErrors(p => ({ ...p, [cameraId]: msg }))
+        toast('Camera unavailable', 'error', msg)
+        return null
+      }
+    }
+
+    streamRefs.current[cameraId] = s
+    setUsbStreams(prev => ({ ...prev, [cameraId]: s }))
+    s.getVideoTracks().forEach(track => {
+      track.addEventListener('ended', () => {
+        if (!mounted.current) return
+        if (detectTimers.current[cameraId]) { window.clearInterval(detectTimers.current[cameraId]); delete detectTimers.current[cameraId] }
+        setDetecting(p => ({ ...p, [cameraId]: false }))
+        setUsbStreams(prev => { const n = { ...prev }; delete n[cameraId]; return n })
+        delete streamRefs.current[cameraId]
+        setUsbErrors(p => ({ ...p, [cameraId]: 'USB camera disconnected. Reconnect the device and click Start Detection.' }))
+      })
+    })
+    void enumerateUsb()
+    return s
+  }
+
+  const analyzeUsbFrame = async (cameraId: string) => {
+    if (analyzing.current[cameraId]) return
+    const video = videoRefs.current[cameraId]
+    const canvas = canvasRefs.current[cameraId]
+    if (!video || !canvas || video.readyState < 2) return
+    analyzing.current[cameraId] = true
+    setFrameLoading(p => ({ ...p, [cameraId]: true }))
+    try {
+      const w = video.videoWidth || 1280
+      const h = video.videoHeight || 720
+      canvas.width = w; canvas.height = h
+      const ctx = canvas.getContext('2d')
+      if (!ctx) throw new Error('Canvas unavailable')
+      ctx.drawImage(video, 0, 0, w, h)
+      const dataUrl = canvas.toDataURL('image/jpeg', 0.85)
+      const imageBase64 = dataUrl.split(',')[1] || ''
+      if (!imageBase64) throw new Error('Failed to capture frame')
+      const cam = cameras.find(c => c.id === cameraId)
+      const res = await detectionApi.analyze({ cameraId, gateId: cam?.gateId, imageBase64, mimeType: 'image/jpeg', source: 'camera' })
+      setUsbErrors(p => ({ ...p, [cameraId]: null }))
+      if (!res.event.primaryClass) toast('No vehicle detected', 'info', res.event.reason)
+      await refresh()
+    } catch (e: any) {
+      const msg = e?.message || 'Failed to analyze frame'
+      setUsbErrors(p => ({ ...p, [cameraId]: msg }))
+      toast('Detection failed', 'error', msg)
+    } finally {
+      analyzing.current[cameraId] = false
+      if (mounted.current) setFrameLoading(p => ({ ...p, [cameraId]: false }))
+    }
+  }
+
+  const startDetection = async (cameraId: string) => {
+    const stream = await startUsbStream(cameraId)
+    if (!stream) return
+    setDetecting(p => ({ ...p, [cameraId]: true }))
+    if (detectTimers.current[cameraId]) window.clearInterval(detectTimers.current[cameraId])
+    detectTimers.current[cameraId] = window.setInterval(() => { void analyzeUsbFrame(cameraId) }, Math.max(1000, intervalMs))
+    void analyzeUsbFrame(cameraId)
+    setActiveCameraId(cameraId)
+  }
+
+  const stopDetection = (cameraId: string) => {
+    if (detectTimers.current[cameraId]) { window.clearInterval(detectTimers.current[cameraId]); delete detectTimers.current[cameraId] }
+    setDetecting(p => ({ ...p, [cameraId]: false }))
+  }
+
+  // Apply interval changes to detectors that are already running.
+  useEffect(() => {
+    for (const [cameraId, running] of Object.entries(detecting)) {
+      if (!running) continue
+      if (detectTimers.current[cameraId]) window.clearInterval(detectTimers.current[cameraId])
+      detectTimers.current[cameraId] = window.setInterval(() => { void analyzeUsbFrame(cameraId) }, Math.max(1000, intervalMs))
+    }
+  }, [intervalMs])
+
   useEffect(() => () => {
-    for (const timer of Object.values(refreshTimers.current)) window.clearTimeout(timer)
+    for (const t of Object.values(detectTimers.current)) window.clearInterval(t)
+    for (const s of Object.values(streamRefs.current)) s.getTracks().forEach(tr => tr.stop())
   }, [])
 
-  const runningKey = cameras.map(c => `${c.id}:${panelStates[c.id]?.running ? '1' : '0'}`).join('|')
-
-  useEffect(() => {
-    const timers: number[] = []
-    for (const cam of cameras) {
-      const running = panelStatesRef.current[cam.id]?.running
-      const logs = logsByCamera.get(cam.id) ?? []
-      if (!running || !logs.length) continue
-      const timer = window.setInterval(() => {
-        if (!panelStatesRef.current[cam.id]?.running) return
-        const nextLog = pickRandom(logs)
-        if (!nextLog) return
-        setPanelStates(prev => {
-          const curr = prev[cam.id]
-          if (!curr) return prev
-          return { ...prev, [cam.id]: { ...curr, current: nextLog, history: [nextLog, ...curr.history].slice(0, 8) } }
-        })
-        setActiveCameraId(cam.id)
-        toast(nextLog.decision === 'DENIED' ? 'Denied detection simulated' : 'Detection simulated', 'info', `${cam.name}: ${nextLog.plate}`)
-      }, 4200)
-      timers.push(timer)
-    }
-    return () => { for (const t of timers) window.clearInterval(t) }
-  }, [cameras, logsByCamera, runningKey, toast])
-
-  const anyRunning = cameras.some(c => panelStates[c.id]?.running)
-
-  const toggleGlobalSimulation = () => {
-    const nextRunning = !anyRunning
-    setPanelStates(prev => {
-      const next = { ...prev }
-      for (const cam of cameras) {
-        const curr = next[cam.id] ?? createPanelState(logsByCamera.get(cam.id) ?? [])
-        next[cam.id] = { ...curr, running: nextRunning }
-      }
-      return next
-    })
+  const runNetworkDetection = async (cameraId: string) => {
+    setBusyId(cameraId)
+    try {
+      const res = await detectionApi.detectCamera(cameraId)
+      toast('Detection completed', 'success', res.event.primaryClass ? `${res.event.primaryClass} (${Math.round((res.event.confidence || 0) * 100)}%)` : res.event.reason)
+      setFrameKeys(k => ({ ...k, [cameraId]: Date.now() }))
+      await refresh()
+      setActiveCameraId(cameraId)
+    } catch (e: any) { toast('Detection failed', 'error', e?.message || 'Could not run detection') }
+    finally { setBusyId(null) }
   }
 
-  const simulateDetection = () => {
-    const updates = cameras.map(cam => {
-      const logs = logsByCamera.get(cam.id) ?? []
-      const log = pickRandom(logs) ?? data.recognitionLogs[0]
-      return { cam, logs, log }
-    }).filter((u): u is { cam: Camera; logs: RecognitionLog[]; log: RecognitionLog } => !!u.log)
-
-    if (!updates.length) return
-
-    setPanelStates(prev => {
-      const next = { ...prev }
-      for (const { cam, logs, log } of updates) {
-        const curr = next[cam.id] ?? createPanelState(logs)
-        next[cam.id] = { ...curr, current: log, history: [log, ...curr.history].slice(0, 8) }
-      }
-      return next
-    })
-
-    const last = updates[updates.length - 1]
-    setActiveCameraId(last.cam.id)
-    toast('Detection simulated', 'info', `Latest: ${last.log.plate}`)
-  }
-
-  const refreshCamera = (cameraId: string) => {
-    const curr = panelStates[cameraId]
-    if (curr?.refreshing) return
-    setPanelStates(prev => ({ ...prev, [cameraId]: { ...(prev[cameraId] ?? createPanelState([])), refreshing: true, videoError: false } }))
-    if (refreshTimers.current[cameraId]) window.clearTimeout(refreshTimers.current[cameraId])
-    refreshTimers.current[cameraId] = window.setTimeout(() => {
-      setPanelStates(prev => {
-        const state = prev[cameraId]
-        if (!state) return prev
-        return { ...prev, [cameraId]: { ...state, refreshing: false, refreshKey: state.refreshKey + 1 } }
-      })
-      delete refreshTimers.current[cameraId]
-    }, 700)
+  const refreshFrame = (cameraId: string) => {
+    setFrameErrors(p => ({ ...p, [cameraId]: null }))
+    setFrameKeys(k => ({ ...k, [cameraId]: Date.now() }))
   }
 
   const toggleFullscreen = async (cameraId: string) => {
     const el = containerRefs.current[cameraId]
     if (!el) return
-    try {
-      if (document.fullscreenElement === el) await document.exitFullscreen()
-      else if (el.requestFullscreen) await el.requestFullscreen()
-    } catch {
-      // ignore
-    }
+    try { if (document.fullscreenElement === el) await document.exitFullscreen(); else await el.requestFullscreen() } catch {}
   }
 
-  const activeCamera = cameras.find(c => c.id === activeCameraId) ?? cameras[0]
-  const activeState = activeCamera ? panelStates[activeCamera.id] : undefined
-  const activeDetection = activeState?.current ?? null
-  const activeRole = roleForCamera(activeCamera, cameras.indexOf(activeCamera as Camera))
-  const activeGate = data.gates.find(g => g.id === activeCamera?.gateId)
+  const latestByCamera = useMemo(() => {
+    const m = new Map<string, DetectionEvent>()
+    for (const d of detections) if (!m.has(d.cameraId)) m.set(d.cameraId, d)
+    return m
+  }, [detections])
 
-  const combinedHistory = useMemo(() => {
-    const rows: Array<{ log: RecognitionLog; camera: Camera | undefined; role: CameraRole }> = []
-    cameras.forEach((cam, idx) => {
-      const state = panelStates[cam.id]
-      const logs = state?.history?.length ? state.history : (logsByCamera.get(cam.id) ?? []).slice(0, 6)
-      for (const log of logs) rows.push({ log, camera: cam, role: roleForCamera(cam, idx) })
-    })
-    const seen = new Set<string>()
-    return rows
-      .sort((a, b) => +new Date(b.log.timestamp) - +new Date(a.log.timestamp))
-      .filter(r => {
-        const key = `${r.log.id}-${r.camera?.id}-${r.log.timestamp}`
-        if (seen.has(key)) return false
-        seen.add(key)
-        return true
-      })
-      .slice(0, 8)
-  }, [cameras, panelStates, logsByCamera])
+  const activeCamera = cameras.find(c => c.id === activeCameraId) ?? cameras[0]
+  const activeDetection = activeCamera ? latestByCamera.get(activeCamera.id) ?? null : null
+  const activeGate = data.gates.find(g => g.id === activeCamera?.gateId)
+  const aiConnected = Boolean(health?.ok && health?.ai?.ok)
+
+  const combinedHistory = useMemo(() => detections.slice(0, 10).map(log => {
+    const cam = cameras.find(c => c.id === log.cameraId)
+    const idx = cam ? cameras.findIndex(c => c.id === cam.id) : 0
+    return { log, camera: cam, role: roleForCamera(cam, idx) }
+  }), [detections, cameras])
 
   return (
     <div className="space-y-5">
       <PageHeader
         title="Live Monitoring"
-        description="Dual-camera monitoring for entrance and exit lanes. Detection data is simulated from mock recognition logs."
+        description="Entrance and exit camera monitoring with real AI vehicle detection (Roboflow). Supports browser USB cameras, HTTP snapshots, and RTSP."
         actions={
           <div className="flex flex-wrap items-center gap-2">
-            <Button variant={anyRunning ? 'outline' : 'default'} onClick={toggleGlobalSimulation}>
-              {anyRunning ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
-              {anyRunning ? 'Pause Simulation' : 'Start Simulation'}
-            </Button>
-            <Button variant="outline" onClick={simulateDetection}>
-              <RefreshCw className="h-4 w-4" />
-              Simulate Detection
-            </Button>
+            <label className="flex items-center gap-2 rounded-md border border-slate-200 bg-white px-3 py-2 text-xs text-slate-600">
+              <Cpu className="h-4 w-4 text-slate-400" />Interval
+              <input type="number" min={1000} max={60000} step={500} value={intervalMs} onChange={e => setIntervalMs(Math.max(1000, Number(e.target.value) || 3000))} className="w-20 rounded border border-slate-200 px-2 py-1 text-sm text-slate-900" aria-label="Inference interval in milliseconds" />
+              ms
+            </label>
+            <Button variant="outline" onClick={() => { refresh(); cameras.forEach(c => refreshFrame(c.id)); }}><RefreshCw className="h-4 w-4" />Refresh</Button>
           </div>
         }
       />
 
-      <div className="grid gap-4 xl:grid-cols-3">
-        <div className="rounded-lg border border-slate-200 bg-white p-4">
-          <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-500">Current Date</p>
-          <p className="mt-1 text-sm font-semibold text-slate-900">{now.toLocaleDateString('en-PH', { timeZone: 'Asia/Manila', weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })}</p>
-        </div>
-        <div className="rounded-lg border border-slate-200 bg-white p-4">
-          <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-500">Current Time</p>
-          <p className="mt-1 font-mono text-sm font-semibold text-slate-900">{formatTime(now.toISOString())}</p>
-        </div>
-        <div className="rounded-lg border border-slate-200 bg-white p-4">
-          <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-500">Assigned Gate</p>
-          <p className="mt-1 text-sm font-semibold text-slate-900">{activeGate?.name || 'Unassigned'}</p>
-          <p className="mt-0.5 text-xs text-slate-500">{activeCamera?.name || 'No active camera'}</p>
-        </div>
+      <div className="grid gap-4 xl:grid-cols-4">
+        <div className="rounded-lg border border-slate-200 bg-white p-4"><p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-500">Current Date</p><p className="mt-1 text-sm font-semibold text-slate-900">{now.toLocaleDateString('en-PH', { timeZone: 'Asia/Manila', weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })}</p></div>
+        <div className="rounded-lg border border-slate-200 bg-white p-4"><p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-500">Current Time</p><p className="mt-1 font-mono text-sm font-semibold text-slate-900">{formatTime(now.toISOString())}</p></div>
+        <div className="rounded-lg border border-slate-200 bg-white p-4"><p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-500">Assigned Gate</p><p className="mt-1 text-sm font-semibold text-slate-900">{activeGate?.name || 'Unassigned'}</p><p className="mt-0.5 text-xs text-slate-500">{activeCamera?.name || 'No active camera'}</p></div>
+        <div className="rounded-lg border border-slate-200 bg-white p-4"><p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-500">AI Model Status</p><p className={cn('mt-1 text-sm font-semibold', aiConnected ? 'text-emerald-700' : 'text-amber-700')}>{aiConnected ? 'Connected' : 'Not connected'}</p><p className="mt-0.5 truncate text-xs text-slate-500">{health?.ai?.detail || 'Backend not reachable'}</p></div>
       </div>
 
       {cameras.length === 0 ? (
-        <Card>
-          <CardContent className="py-12 text-center text-sm text-slate-500">No cameras available for live monitoring.</CardContent>
-        </Card>
+        <Card><CardContent className="py-12 text-center text-sm text-slate-500">No cameras available for live monitoring.</CardContent></Card>
       ) : (
       <div className="grid gap-4 lg:grid-cols-2">
         {cameras.map((cam, idx) => {
           const role = roleForCamera(cam, idx)
-          const state = panelStates[cam.id] ?? createPanelState(logsByCamera.get(cam.id) ?? [])
-          const isOnline = cam.status === 'Online'
-          const hasError = !isOnline || state.videoError
-          const detection = state.current
+          const detection = latestByCamera.get(cam.id)
+          const isUsb = cam.sourceType === 'usb-browser'
+          const stream = usbStreams[cam.id]
+          const isOnline = isUsb ? Boolean(stream?.active) : cam.status === 'Online' || Boolean(cam.runtime?.connected)
+          const hasSource = isUsb || Boolean(cam.sourceUrl)
+          const frameError = isUsb ? usbErrors[cam.id] : frameErrors[cam.id]
+          const frameSrc = hasSource && !isUsb ? detectionApi.snapshotUrl(cam.id, frameKeys[cam.id] || 0) : ''
+          const usbOptions = [{ value: '', label: usbDevices.length ? 'Select USB camera' : 'No USB camera detected' }, ...usbDevices.map((d, i) => ({ value: d.deviceId, label: d.label || `USB Camera ${i + 1}` }))]
 
           return (
-            <Card key={cam.id} className={cn('overflow-hidden', activeCameraId === cam.id && 'ring-1 ring-blue-200')}>
+            <Card key={cam.id} className={cn('overflow-hidden', activeCameraId === cam.id && 'ring-1 ring-blue-200')} onClick={() => setActiveCameraId(cam.id)}>
               <CardHeader className="gap-3 border-b border-slate-100 pb-4">
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <CardTitle className="text-base">{roleLabel(role)}</CardTitle>
                     <span className="rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-600">{cam.id}</span>
-                    {isOnline ? (
-                      <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wide text-emerald-700">
-                        <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" /> Live
-                      </span>
-                    ) : (
-                      <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-100 px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wide text-slate-600">
-                        <span className="h-1.5 w-1.5 rounded-full bg-slate-400" /> Offline
-                      </span>
-                    )}
+                    <span className={cn('inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wide', isOnline ? 'border-emerald-200 bg-emerald-50 text-emerald-700' : 'border-slate-200 bg-slate-100 text-slate-600')}>
+                      <span className={cn('h-1.5 w-1.5 rounded-full', isOnline ? 'bg-emerald-500' : 'bg-slate-400')} />{isOnline ? 'Online' : 'Offline'}
+                    </span>
+                    <span className="rounded-full border border-blue-100 bg-blue-50 px-2 py-0.5 text-[11px] font-medium text-blue-700">{isUsb ? 'USB' : cam.sourceType === 'rtsp' ? 'RTSP' : 'HTTP'}</span>
                   </div>
                   <p className="mt-1 truncate text-sm text-slate-500">{cam.name} · {cam.location}</p>
                 </div>
-                <div className="flex items-center gap-2">
-                  <Button variant="outline" size="icon" onClick={() => refreshCamera(cam.id)} aria-label={`Refresh ${roleLabel(role).toLowerCase()}`} title="Refresh feed" disabled={state.refreshing}>
-                    <RefreshCw className={cn('h-4 w-4', state.refreshing && 'animate-spin')} />
-                  </Button>
-                  <Button variant="outline" size="icon" onClick={() => toggleFullscreen(cam.id)} aria-label={state.fullscreen ? 'Exit fullscreen' : 'Enter fullscreen'} title={state.fullscreen ? 'Exit fullscreen' : 'Fullscreen'}>
-                    {state.fullscreen ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
-                  </Button>
+                <div className="flex flex-wrap items-center justify-end gap-2">
+                  {isUsb ? (
+                    detecting[cam.id] ? (
+                      <Button variant="destructive" size="sm" onClick={(e) => { e.stopPropagation(); stopDetection(cam.id) }}><Square className="h-4 w-4" />Stop Detection</Button>
+                    ) : (
+                      <Button size="sm" onClick={(e) => { e.stopPropagation(); void startDetection(cam.id) }}><Play className="h-4 w-4" />Start Detection</Button>
+                    )
+                  ) : (
+                    <Button variant="outline" size="sm" onClick={(e) => { e.stopPropagation(); void runNetworkDetection(cam.id) }} disabled={busyId === cam.id}>
+                      <ScanSearch className="h-4 w-4" />{busyId === cam.id ? 'Running...' : 'Detect'}
+                    </Button>
+                  )}
+                  <Button variant="outline" size="icon" onClick={(e) => { e.stopPropagation(); refreshFrame(cam.id) }} aria-label="Refresh feed"><RefreshCw className="h-4 w-4" /></Button>
+                  <Button variant="outline" size="icon" onClick={(e) => { e.stopPropagation(); void toggleFullscreen(cam.id) }} aria-label="Fullscreen">{fullscreenId === cam.id ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}</Button>
                 </div>
               </CardHeader>
-
               <CardContent className="p-2 sm:p-3">
-                <div
-                  ref={el => { containerRefs.current[cam.id] = el }}
-                  className={cn('relative overflow-hidden rounded-xl border border-slate-200 bg-slate-950', state.fullscreen && 'h-screen w-screen rounded-none border-0')}
-                >
-                  <div className={cn('relative w-full bg-slate-950', state.fullscreen ? 'h-full' : 'aspect-video min-h-[260px] sm:min-h-[320px]')}>
-                    {!hasError ? (
-                      <CameraSimulation
-                        key={`${cam.id}-${state.refreshKey}`}
-                        title={cam.name}
-                        framed={false}
-                        showCaption={false}
-                        className="h-full w-full"
-                        iframeClassName="h-full w-full object-cover"
-                        onError={() => setPanelStates(prev => ({ ...prev, [cam.id]: { ...(prev[cam.id] ?? createPanelState([])), videoError: true } }))}
-                        onLoadedData={() => setPanelStates(prev => ({ ...prev, [cam.id]: { ...(prev[cam.id] ?? createPanelState([])), videoError: false } }))}
-                      />
-                    ) : (
-                      <div className="absolute inset-0 flex items-center justify-center bg-slate-950 px-6 text-center">
-                        <div className="max-w-sm">
-                          <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full border border-slate-700 bg-slate-900 text-slate-300">
-                            {isOnline ? <VideoOff className="h-5 w-5" /> : <WifiOff className="h-5 w-5" />}
+                <div className="mb-2 flex flex-wrap items-center gap-2 px-1">
+                  <div className="w-[170px]">
+                    <Select aria-label={`Source type for ${cam.id}`} value={cam.sourceType} onChange={e => { const v = e.target.value as SourceType; if (v === 'usb-browser') void assignUsb(cam.id); else void assignNetwork(cam.id, v) }}
+                      options={[{ value: 'usb-browser', label: 'USB Camera (browser)' }, { value: 'http-snapshot', label: 'HTTP Snapshot' }, { value: 'rtsp', label: 'RTSP Stream' }]} />
+                  </div>
+                  {isUsb && (
+                    <>
+                      <div className="min-w-[200px] flex-1">
+                        <Select aria-label={`USB camera for ${cam.id}`} value={usbDeviceIds[cam.id] || ''} onChange={e => changeUsbDevice(cam.id, e.target.value)} options={usbOptions} />
+                      </div>
+                      <Button variant="outline" size="sm" onClick={(e) => { e.stopPropagation(); void requestUsbPermission(cam.id) }}><CameraIcon className="h-4 w-4" />Refresh devices</Button>
+                      <Button size="sm" onClick={(e) => { e.stopPropagation(); void assignUsb(cam.id) }}>Assign</Button>
+                    </>
+                  )}
+                </div>
+                <div ref={el => { containerRefs.current[cam.id] = el }} className={cn('relative overflow-hidden rounded-xl border border-slate-200 bg-slate-950', fullscreenId === cam.id && 'h-screen w-screen rounded-none border-0')}>
+                  <div className={cn('relative w-full bg-slate-950', fullscreenId === cam.id ? 'h-full' : 'aspect-video min-h-[260px] sm:min-h-[320px]')}>
+                    {isUsb ? (
+                      stream ? (
+                        <>
+                          <video ref={el => { videoRefs.current[cam.id] = el; if (el && el.srcObject !== stream) el.srcObject = stream }} autoPlay playsInline muted className="h-full w-full bg-slate-950 object-contain" />
+                          <canvas ref={el => { canvasRefs.current[cam.id] = el }} className="hidden" />
+                          {frameLoading[cam.id] && <div className="absolute right-3 top-16 rounded bg-black/60 px-2 py-1 text-[10px] text-white"><RefreshCw className="mr-1 inline h-3 w-3 animate-spin" />Analyzing</div>}
+                        </>
+                      ) : (
+                        <div className="absolute inset-0 flex items-center justify-center px-6 text-center">
+                          <div className="max-w-sm">
+                            <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full border border-slate-700 bg-slate-900 text-slate-300"><CameraIcon className="h-5 w-5" /></div>
+                            <p className="text-sm font-semibold text-slate-100">USB camera not started</p>
+                            <p className="mt-1 text-xs leading-5 text-slate-400">Select a connected USB camera, assign it to {cam.id}, then click Start Detection.</p>
                           </div>
-                          <p className="text-sm font-semibold text-slate-100">{isOnline ? 'Connection error' : 'Camera offline'}</p>
-                          <p className="mt-1 text-xs leading-5 text-slate-400">
-                            {isOnline ? 'Unable to load the camera preview. Try refreshing the feed.' : 'This camera is currently offline. Monitoring will resume when the connection is restored.'}
-                          </p>
-                          <Button variant="outline" size="sm" className="mt-4 border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800 hover:text-white" onClick={() => refreshCamera(cam.id)}>
-                            <RefreshCw className={cn('h-4 w-4', state.refreshing && 'animate-spin')} /> Retry
-                          </Button>
+                        </div>
+                      )
+                    ) : hasSource ? (
+                      <>
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img src={frameSrc} alt={cam.name} className="h-full w-full object-contain bg-slate-950"
+                          onError={() => setFrameErrors(p => ({ ...p, [cam.id]: 'Unable to load camera snapshot. Check source URL and backend.' }))}
+                          onLoad={() => setFrameErrors(p => ({ ...p, [cam.id]: null }))} />
+                      </>
+                    ) : (
+                      <div className="absolute inset-0 flex items-center justify-center px-6 text-center">
+                        <div className="max-w-sm">
+                          <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full border border-slate-700 bg-slate-900 text-slate-300"><VideoOff className="h-5 w-5" /></div>
+                          <p className="text-sm font-semibold text-slate-100">No camera source configured</p>
+                          <p className="mt-1 text-xs leading-5 text-slate-400">Select USB Camera above, or configure an RTSP/HTTP snapshot URL for {cam.id} in backend camera settings.</p>
+                        </div>
+                      </div>
+                    )}
+
+                    {frameError && (
+                      <div className="absolute inset-0 flex items-center justify-center bg-slate-950/90 px-6 text-center">
+                        <div className="max-w-sm">
+                          <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full border border-slate-700 bg-slate-900 text-slate-300"><WifiOff className="h-5 w-5" /></div>
+                          <p className="text-sm font-semibold text-slate-100">Camera error</p>
+                          <p className="mt-1 text-xs leading-5 text-slate-400">{frameError}</p>
                         </div>
                       </div>
                     )}
 
                     <div className="pointer-events-none absolute inset-x-0 top-0 z-20 flex items-start justify-between gap-3 p-3">
-                      <div className="rounded-md bg-black/55 px-2.5 py-1.5 text-white backdrop-blur-sm">
-                        <p className="text-[11px] font-semibold sm:text-xs">{roleLabel(role)}</p>
-                        <p className="text-[10px] text-slate-200/90">{cam.location}</p>
-                      </div>
-                      <div className="rounded-md bg-black/55 px-2.5 py-1.5 text-[10px] font-medium text-slate-200 backdrop-blur-sm">
-                        {formatTime(now.toISOString())}
-                      </div>
+                      <div className="rounded-lg bg-black/55 px-3 py-2 text-white backdrop-blur-sm"><p className="text-xs font-semibold">{cam.name}</p><p className="text-[11px] text-slate-200/90">{cam.location}</p></div>
+                      <div className="rounded-lg bg-black/55 px-3 py-2 text-right text-white backdrop-blur-sm"><p className="font-mono text-[11px]">{formatTime(now.toISOString())}</p></div>
                     </div>
 
-                    {!hasError && detection && (
-                      <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 p-3">
-                        <div className="inline-flex max-w-full flex-col gap-1 rounded-md border border-white/10 bg-black/60 px-3 py-2 text-white backdrop-blur-sm">
-                          <div className="flex items-center gap-2">
-                            <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-300">Simulated detection</span>
-                            <span className={cn('rounded-full px-1.5 py-0.5 text-[10px] font-semibold uppercase', detection.decision === 'AUTHORIZED' ? 'bg-emerald-500/20 text-emerald-200' : detection.decision === 'DENIED' ? 'bg-red-500/20 text-red-200' : 'bg-amber-500/20 text-amber-200')}>{detection.decision}</span>
+                    {/* Real detection overlay for USB and network cameras */}
+                    {detection?.boxes?.length ? (
+                      <div className="pointer-events-none absolute inset-0 z-10">
+                        {detection.boxes.map((b, i) => <BoxOverlay key={i} box={b} video={videoRefs.current[cam.id]} container={containerRefs.current[cam.id]} />)}
+                      </div>
+                    ) : null}
+
+                    <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 p-3">
+                      <div className="ml-auto max-w-[340px] rounded-lg border border-white/10 bg-black/60 p-3 text-white backdrop-blur-sm">
+                        <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-300">Latest Detection</p>
+                        {detection ? (
+                          <div className="mt-2 grid grid-cols-3 gap-2 text-xs">
+                            <div><p className="text-[10px] uppercase tracking-wide text-slate-400">Vehicle</p><p className="mt-0.5 font-medium text-slate-100">{detection.primaryClass || 'Unknown'}</p></div>
+                            <div><p className="text-[10px] uppercase tracking-wide text-slate-400">Confidence</p><p className="mt-0.5 font-mono font-semibold text-slate-100">{detection.confidence != null ? `${Math.round(detection.confidence * 100)}%` : '—'}</p></div>
+                            <div><p className="text-[10px] uppercase tracking-wide text-slate-400">Time</p><p className="mt-0.5 text-slate-100">{fmt(detection.timestamp)}</p></div>
                           </div>
-                          <p className="truncate text-xs"><span className="font-mono font-semibold">{detection.plate}</span> · {detection.type} · {detection.color}</p>
-                        </div>
+                        ) : <p className="mt-2 text-[11px] text-slate-400">No detection yet.</p>}
                       </div>
-                    )}
-
-                    {state.refreshing && !hasError && (
-                      <div className="absolute inset-0 z-30 flex items-center justify-center bg-slate-950/35">
-                        <div className="inline-flex items-center gap-2 rounded-md bg-black/60 px-3 py-2 text-xs font-medium text-white backdrop-blur-sm">
-                          <RefreshCw className="h-4 w-4 animate-spin" /> Refreshing feed...
-                        </div>
-                      </div>
-                    )}
-
-                    <button
-                      type="button"
-                      onClick={() => setActiveCameraId(cam.id)}
-                      className="absolute inset-0 z-10"
-                      aria-label={`Select ${roleLabel(role)} as active detection source`}
-                    />
-                  </div>
-
-                  <div className="flex items-center justify-between gap-2 border-t border-slate-800 bg-slate-950/95 px-3 py-2 text-xs text-slate-400">
-                    <span className="truncate">{roleLabel(role)} · {isOnline ? 'Monitoring active' : 'Monitoring unavailable'}</span>
-                    <span className={cn('shrink-0 font-medium', state.running ? 'text-emerald-400' : 'text-slate-500')}>{state.running ? 'Simulation running' : 'Simulation paused'}</span>
+                    </div>
                   </div>
                 </div>
               </CardContent>
@@ -394,94 +489,70 @@ export function LiveMonitor() {
       </div>
       )}
 
-      <Card>
-        <CardHeader>
-          <div>
-            <CardTitle>Detected Vehicle Information</CardTitle>
-            <p className="mt-1 text-xs text-slate-500">
-              {activeCamera ? `Latest detection from ${roleLabel(activeRole)} (${activeCamera.id})` : 'No camera selected'}
-            </p>
-          </div>
-          {activeDetection && <Badge value={activeDetection.decision} />}
-        </CardHeader>
-        <CardContent>
-          {!activeDetection ? (
-            <div className="rounded-lg border border-dashed border-slate-200 bg-slate-50 px-4 py-10 text-center text-sm text-slate-500">
-              No detection data available. Start simulation or trigger a simulated detection.
-            </div>
-          ) : (
-            <div className="grid gap-4 xl:grid-cols-[320px_1fr]">
-              <div className="rounded-lg border border-slate-200 bg-slate-50 p-4">
-                <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-500">Recognized Plate</p>
-                <p className="mt-2 font-mono text-3xl font-extrabold tracking-widest text-slate-950">{activeDetection.plate}</p>
-                <div className="mt-3 flex flex-wrap items-center gap-2">
-                  <Badge value={activeDetection.decision} />
-                  <span className="rounded-full border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-600">
-                    {roleLabel(activeRole)} · {activeCamera?.id}
-                  </span>
-                </div>
-                <p className="mt-3 text-sm text-slate-500">{activeDetection.reason}</p>
-              </div>
-
-              <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-                {[
-                  ['Vehicle Type', activeDetection.type],
-                  ['Color', activeDetection.color],
-                  ['Confidence', `${activeDetection.confidence.toFixed(1)}%`],
-                  ['Camera', `${activeCamera?.name ?? activeDetection.cameraId} (${activeDetection.cameraId})`],
-                  ['Gate', data.gates.find(g => g.id === activeDetection.gateId)?.name ?? activeDetection.gateId],
-                  ['Detection Time', formatTime(activeDetection.timestamp)],
-                  ['Detection Source', roleLabel(activeRole)],
-                  ['Authorization Status', activeDetection.decision],
-                ].map(([label, value]) => (
-                  <div key={String(label)} className="rounded-lg border border-slate-200 bg-white p-3">
-                    <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-500">{label}</p>
-                    <p className="mt-1 text-sm font-medium text-slate-900">{value}</p>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-        </CardContent>
-      </Card>
-
-      <Card>
-        <CardHeader><CardTitle>Recent Detection History</CardTitle></CardHeader>
-        <CardContent className="p-0">
-          {combinedHistory.length === 0 ? (
-            <div className="px-4 py-10 text-center text-sm text-slate-500">No detection history available.</div>
-          ) : (
+      <div className="grid gap-4 xl:grid-cols-[1.1fr_0.9fr]">
+        <Card>
+          <CardHeader className="border-b border-slate-100 pb-4"><CardTitle className="text-base">Recent Detection History</CardTitle></CardHeader>
+          <CardContent className="p-0">
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[760px] text-left text-sm">
-                <thead className="border-b border-slate-200 bg-slate-50/60 text-xs uppercase tracking-wide text-slate-500">
-                  <tr>
-                    <th className="px-4 py-3 font-medium">Time</th>
-                    <th className="px-4 py-3 font-medium">Source</th>
-                    <th className="px-4 py-3 font-medium">Plate</th>
-                    <th className="px-4 py-3 font-medium">Type</th>
-                    <th className="px-4 py-3 font-medium">Color</th>
-                    <th className="px-4 py-3 font-medium">Confidence</th>
-                    <th className="px-4 py-3 font-medium">Decision</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {combinedHistory.map((row, i) => (
-                    <tr key={`${row.log.id}-${row.camera?.id}-${i}`} className="border-b border-slate-100 last:border-0">
-                      <td className="px-4 py-3 text-slate-500">{formatTime(row.log.timestamp)}</td>
-                      <td className="px-4 py-3 text-slate-700">{roleLabel(row.role)} ({row.camera?.id})</td>
-                      <td className="px-4 py-3 font-medium text-slate-900">{row.log.plate}</td>
-                      <td className="px-4 py-3 text-slate-700">{row.log.type}</td>
-                      <td className="px-4 py-3 text-slate-700">{row.log.color}</td>
-                      <td className="px-4 py-3 text-slate-700">{row.log.confidence.toFixed(1)}%</td>
-                      <td className="px-4 py-3"><Badge value={row.log.decision} /></td>
+              <table className="min-w-full text-sm">
+                <thead className="bg-slate-50 text-left text-[11px] font-semibold uppercase tracking-wide text-slate-500"><tr><th className="px-4 py-3">Time</th><th className="px-4 py-3">Camera</th><th className="px-4 py-3">Vehicle</th><th className="px-4 py-3">Confidence</th><th className="px-4 py-3">Decision</th></tr></thead>
+                <tbody className="divide-y divide-slate-100">
+                  {combinedHistory.length === 0 ? <tr><td colSpan={5} className="px-4 py-8 text-center text-sm text-slate-500">No real detection events yet.</td></tr> : combinedHistory.map(({ log, camera, role }) => (
+                    <tr key={log.id} className="hover:bg-slate-50/60">
+                      <td className="px-4 py-3 text-slate-600">{fmt(log.timestamp)}</td>
+                      <td className="px-4 py-3"><div className="font-medium text-slate-900">{roleLabel(role)}</div><div className="text-xs text-slate-500">{camera?.name || log.cameraId}</div></td>
+                      <td className="px-4 py-3 text-slate-700">{log.primaryClass || '—'}</td>
+                      <td className="px-4 py-3 font-mono text-slate-700">{log.confidence != null ? `${Math.round(log.confidence * 100)}%` : '—'}</td>
+                      <td className="px-4 py-3"><Badge variant={log.decision === 'DETECTED' ? 'success' : log.decision === 'DETECTED_DUPLICATE' ? 'warning' : 'secondary'}>{log.decision}</Badge></td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
-          )}
-        </CardContent>
-      </Card>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader className="border-b border-slate-100 pb-4"><CardTitle className="text-base">Detection Details</CardTitle></CardHeader>
+          <CardContent className="space-y-4 p-4">
+            {!aiConnected && <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800"><AlertCircle className="mt-0.5 h-4 w-4 shrink-0" /><div><p className="font-medium">AI backend not fully connected</p><p className="mt-0.5">{health?.ai?.detail || 'Start the API server and configure ROBOFLOW_API_KEY.'}</p></div></div>}
+            <div className="grid grid-cols-2 gap-3 text-sm">
+              <div><p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Selected Camera</p><p className="mt-1 font-medium text-slate-900">{activeCamera?.name || '—'}</p></div>
+              <div><p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Gate</p><p className="mt-1 font-medium text-slate-900">{activeGate?.name || '—'}</p></div>
+              <div><p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Vehicle Type</p><p className="mt-1 font-medium text-slate-900">{activeDetection?.primaryClass || '—'}</p></div>
+              <div><p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Confidence</p><p className="mt-1 font-mono font-medium text-slate-900">{activeDetection?.confidence != null ? `${Math.round(activeDetection.confidence * 100)}%` : '—'}</p></div>
+              <div className="col-span-2"><p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Timestamp</p><p className="mt-1 font-medium text-slate-900">{fmt(activeDetection?.timestamp)}</p></div>
+              <div className="col-span-2"><p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Result</p><p className="mt-1 text-sm text-slate-700">{activeDetection?.reason || 'No real detection result selected.'}</p></div>
+            </div>
+            <p className="text-[11px] leading-5 text-slate-500">Note: this model classifies vehicle type only. It does not provide license plate recognition or vehicle color. Gate opening requires authorization and safety sensor checks.</p>
+          </CardContent>
+        </Card>
+      </div>
+    </div>
+  )
+}
+
+function BoxOverlay({ box, video, container }: { box: DetectionBox; video: HTMLVideoElement | null; container: HTMLDivElement | null }) {
+  if (box.width <= 0 || box.height <= 0) return null
+  const nw = video?.videoWidth || 0
+  const nh = video?.videoHeight || 0
+  if (!nw || !nh || !container) return null
+  // Video uses object-contain; map frame coordinates into the letterboxed display area.
+  const cw = container.clientWidth
+  const ch = container.clientHeight
+  if (!cw || !ch) return null
+  const scale = Math.min(cw / nw, ch / nh)
+  const dw = nw * scale
+  const dh = nh * scale
+  const ox = (cw - dw) / 2
+  const oy = (ch - dh) / 2
+  const left = ox + (box.x / nw) * dw
+  const top = oy + (box.y / nh) * dh
+  const width = (box.width / nw) * dw
+  const height = (box.height / nh) * dh
+  return (
+    <div className="absolute rounded-sm border-2 border-emerald-400/90" style={{ left: `${left}px`, top: `${top}px`, width: `${width}px`, height: `${height}px` }}>
+      <span className="absolute -top-6 left-0 whitespace-nowrap rounded bg-black/70 px-2 py-0.5 text-[10px] font-semibold text-emerald-200">{box.classLabel} {Math.round(box.confidence * 100)}%</span>
     </div>
   )
 }
