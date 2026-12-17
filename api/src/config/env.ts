@@ -22,6 +22,9 @@ export const env = {
   roboflowModelVersion: (process.env.ROBOFLOW_MODEL_VERSION || '2').trim(),
   roboflowApiUrl,
   roboflowInferenceUrl: roboflowApiUrl,
+  roboflowWorkflowId: (process.env.ROBOFLOW_WORKFLOW_ID || 'new-workflow').trim(),
+  roboflowLprEnabled: (process.env.ROBOFLOW_LPR_ENABLED || 'true').trim().toLowerCase() !== 'false',
+  lprTimeoutMs: Math.max(2000, num('ROBOFLOW_LPR_TIMEOUT_MS', 30000)),
   confidenceThreshold: Math.min(1, Math.max(0, num('DETECTION_CONFIDENCE_THRESHOLD', 0.6))),
   duplicateWindowSeconds: Math.max(1, num('DETECTION_DUPLICATE_WINDOW_SECONDS', 15)),
   cameraFrameSampleMs: Math.max(500, num('CAMERA_FRAME_SAMPLE_MS', 1500)),
@@ -127,6 +130,17 @@ export function roboflowConfigIssues(): ConfigIssue[] {
       severity: 'warning',
       message: 'ROBOFLOW_API_KEY is not configured or is still a placeholder. Add the real private key to api/.env; never put it in the web client env.',
     });
+  }
+
+  if (env.roboflowLprEnabled) {
+    if (!env.roboflowWorkspace.trim()) {
+      issues.push({ field: 'ROBOFLOW_WORKSPACE', severity: 'error', message: 'ROBOFLOW_WORKSPACE is required when LPR workflow is enabled.' });
+    }
+    if (!env.roboflowWorkflowId.trim()) {
+      issues.push({ field: 'ROBOFLOW_WORKFLOW_ID', severity: 'error', message: 'ROBOFLOW_WORKFLOW_ID is required when LPR workflow is enabled.' });
+    } else if (/[\s/\\?#]/.test(env.roboflowWorkflowId) || /^https?:\/\//i.test(env.roboflowWorkflowId)) {
+      issues.push({ field: 'ROBOFLOW_WORKFLOW_ID', severity: 'error', message: 'ROBOFLOW_WORKFLOW_ID must be the workflow slug only (for example new-workflow), not a URL/path.' });
+    }
   }
 
   return issues;

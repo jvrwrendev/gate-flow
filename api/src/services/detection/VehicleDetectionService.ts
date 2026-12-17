@@ -2,6 +2,7 @@ import { getSetting } from '../../db/database.ts';
 import { env } from '../../config/env.ts';
 import { getInferenceProvider } from '../inference/index.ts';
 import type { DetectionBox } from '../inference/types.ts';
+import { recognizePlateFromImage, type PlateOcrResult } from '../inference/RoboflowWorkflowOcrService.ts';
 
 type DetectionSettings = {
   confidenceThreshold: number;
@@ -35,6 +36,14 @@ export type DetectionEventRecord = {
   boxes: DetectionBoxRecord[];
 };
 
+export type PlateResult = {
+  status: 'Processing' | 'Text Recognized' | 'Plate Detected' | 'No Plate Found' | 'Recognition Failed';
+  plateNumber: string | null;
+  confidence: number | null;
+  boxes: Array<{ x: number; y: number; width: number; height: number; confidence: number; label: string }>;
+  error?: string;
+};
+
 export type AnalyzeDetectionResult = {
   success: true;
   model: string;
@@ -48,8 +57,9 @@ export type AnalyzeDetectionResult = {
     boundingBox: { x: number; y: number; width: number; height: number };
   }>;
   totalDetections: number;
+  plate: PlateResult;
   // Compatibility for existing UI consumers during testing mode.
-  event: DetectionEventRecord;
+  event: DetectionEventRecord & { plate?: PlateResult };
 };
 
 const MAX_SESSION_EVENTS = 200;
@@ -116,7 +126,28 @@ export async function detectFromImage(input: {
     ? `${primary.classLabel} detected (${Math.round(primary.confidence * 100)}%).`
     : 'No vehicle detected above confidence threshold.';
 
-  const event: DetectionEventRecord = {
+  // Best-effort OCR: never fail vehicle detection because OCR failed.
+  let plate: PlateResult;
+  try {
+    const ocr = await recognizePlateFromImage({ imageBase64: input.imageBase64, mimeType: input.mimeType });
+    plate = {
+      status: ocr.status,
+      plateNumber: ocr.plateNumber,
+      confidence: ocr.confidence,
+      boxes: ocr.boxes,
+      ...(ocr.error ? { error: ocr.error } : {}),
+    };
+  } catch (e: any) {
+    plate = {
+      status: 'Recognition Failed',
+      plateNumber: null,
+      confidence: null,
+      boxes: [],
+      error: e?.message || 'OCR workflow failed',
+    };
+  }
+
+  const event: DetectionEventRecord & { plate?: PlateResult } = {
     id,
     timestamp,
     cameraId: input.cameraId,
@@ -130,6 +161,7 @@ export async function detectFromImage(input: {
     primaryClass: primary?.classLabel ?? null,
     snapshotPath: null,
     boxes: filtered,
+    plate,
   };
 
   // Testing mode: keep results in memory only (no DB persistence).
@@ -150,6 +182,7 @@ export async function detectFromImage(input: {
       boundingBox: { x: b.x, y: b.y, width: b.width, height: b.height },
     })),
     totalDetections: filtered.length,
+    plate,
     event,
   };
 }

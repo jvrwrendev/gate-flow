@@ -61,6 +61,7 @@ export function LiveMonitor() {
   const [uploadPreview, setUploadPreview] = useState<{ name: string; url: string } | null>(null)
   const [uploadResult, setUploadResult] = useState<DetectionEvent | null>(null)
   const [uploadImgTick, setUploadImgTick] = useState(0)
+  const [ocrStatusByCamera, setOcrStatusByCamera] = useState<Record<string, string>>({})
   const uploadInputRef = useRef<HTMLInputElement | null>(null)
   const uploadImgRef = useRef<HTMLImageElement | null>(null)
   const uploadContainerRef = useRef<HTMLDivElement | null>(null)
@@ -247,6 +248,7 @@ export function LiveMonitor() {
     if (!video || !canvas || video.readyState < 2) return
     analyzing.current[cameraId] = true
     setFrameLoading(p => ({ ...p, [cameraId]: true }))
+    setOcrStatusByCamera(p => ({ ...p, [cameraId]: 'Processing' }))
     try {
       const w = video.videoWidth || 1280
       const h = video.videoHeight || 720
@@ -260,12 +262,15 @@ export function LiveMonitor() {
       const cam = cameras.find(c => c.id === cameraId)
       const res = await detectionApi.analyze({ cameraId, gateId: cam?.gateId, imageBase64, mimeType: 'image/jpeg', source: 'camera', confidenceThreshold })
       setUsbErrors(p => ({ ...p, [cameraId]: null }))
+      const ocrStatus = res.plate?.status || res.event?.plate?.status || 'No Plate Found'
+      setOcrStatusByCamera(p => ({ ...p, [cameraId]: ocrStatus }))
       const primary = res.event?.primaryClass || res.detections?.[0]?.class
       if (!primary) toast('No vehicle detected', 'info', res.event?.reason || 'No vehicle detected above confidence threshold.')
       await refresh()
     } catch (e: any) {
       const msg = e?.message || 'Failed to analyze frame'
       setUsbErrors(p => ({ ...p, [cameraId]: msg }))
+      setOcrStatusByCamera(p => ({ ...p, [cameraId]: 'Recognition Failed' }))
       toast('Detection failed', 'error', msg)
     } finally {
       analyzing.current[cameraId] = false
@@ -309,6 +314,7 @@ export function LiveMonitor() {
       setDetections([])
       setSessionDetectionCount(0)
       setUploadResult(null)
+      setOcrStatusByCamera({})
       if (uploadPreview?.url) URL.revokeObjectURL(uploadPreview.url)
       setUploadPreview(null)
       toast('Results cleared', 'success', 'Temporary detection results were cleared.')
@@ -332,6 +338,7 @@ export function LiveMonitor() {
     const url = URL.createObjectURL(file)
     setUploadPreview({ name: file.name, url })
     setUploadBusy(true)
+    setOcrStatusByCamera(p => ({ ...p, [cameraId]: 'Processing' }))
     try {
       const base64 = await new Promise<string>((resolve, reject) => {
         const reader = new FileReader()
@@ -353,11 +360,20 @@ export function LiveMonitor() {
         confidenceThreshold,
       })
       if (res.event) setUploadResult(res.event)
+      const ocrStatus = res.plate?.status || res.event?.plate?.status || 'No Plate Found'
+      setOcrStatusByCamera(p => ({ ...p, [cameraId]: ocrStatus }))
       const count = res.totalDetections ?? res.detections?.length ?? 0
-      toast(count > 0 ? 'Detection completed' : 'No vehicle detected', count > 0 ? 'success' : 'info',
-        count > 0 ? `${count} detection(s) returned by ${res.model || 'model'}.` : 'The model returned no detections above the confidence threshold.')
+      const plateText = res.plate?.plateNumber || res.event?.plate?.plateNumber
+      toast(
+        count > 0 ? 'Detection completed' : 'No vehicle detected',
+        count > 0 ? 'success' : 'info',
+        count > 0
+          ? `${count} detection(s)${plateText ? ` • Plate: ${plateText}` : ''}`
+          : (res.event?.reason || 'The model returned no detections above the confidence threshold.'),
+      )
       await refresh()
     } catch (e: any) {
+      setOcrStatusByCamera(p => ({ ...p, [cameraId]: 'Recognition Failed' }))
       toast('Upload detection failed', 'error', e?.message || 'Could not analyze image')
     } finally {
       setUploadBusy(false)
@@ -461,24 +477,41 @@ export function LiveMonitor() {
               <div ref={uploadContainerRef} className="relative aspect-video min-h-[260px] w-full">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img ref={uploadImgRef} src={uploadPreview.url} alt={uploadPreview.name} className="h-full w-full object-contain bg-slate-950" onLoad={() => setUploadImgTick(t => t + 1)} />
-                {uploadResult?.boxes?.length ? (
+                {(uploadResult?.boxes?.length || uploadResult?.plate?.boxes?.length) ? (
                   <div className="pointer-events-none absolute inset-0 z-10" data-tick={uploadImgTick}>
-                    {uploadResult.boxes.map((b, i) => <ImageBoxOverlay key={i} box={b} img={uploadImgRef.current} container={uploadContainerRef.current} />)}
+                    {(uploadResult?.boxes || []).map((b, i) => <ImageBoxOverlay key={`v-${i}`} box={b} img={uploadImgRef.current} container={uploadContainerRef.current} />)}
+                    {(uploadResult?.plate?.boxes || []).map((b, i) => <ImageBoxOverlay key={`p-${i}`} box={{ classLabel: b.label || 'Plate', confidence: b.confidence || 0, x: b.x, y: b.y, width: b.width, height: b.height }} img={uploadImgRef.current} container={uploadContainerRef.current} color="emerald" />)}
                   </div>
                 ) : null}
               </div>
             </div>
             <div className="space-y-3">
               <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
-                <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Result</p>
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Vehicle Detection</p>
                 <p className="mt-1 text-sm font-medium text-slate-900">{uploadResult?.reason || (uploadBusy ? 'Analyzing uploaded image...' : 'Run an upload to see results.')}</p>
               </div>
+              <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">License Plate OCR</p>
+                <p className="mt-1 text-sm font-medium text-slate-900">
+                  {uploadBusy ? 'Processing...' : (uploadResult?.plate?.status || 'No Plate Found')}
+                </p>
+                <p className="mt-1 text-sm text-slate-700">Plate Number: <span className="font-mono font-semibold text-slate-900">{uploadResult?.plate?.plateNumber || '—'}</span></p>
+                <p className="mt-1 text-xs text-slate-500">OCR Confidence: {uploadResult?.plate?.confidence != null ? `${Math.round(uploadResult.plate.confidence * 100)}%` : '—'}</p>
+                {uploadResult?.plate?.error && <p className="mt-2 text-xs text-rose-700">{uploadResult.plate.error}</p>}
+              </div>
               <div className="space-y-2">
-                {(uploadResult?.boxes || []).length === 0 && !uploadBusy && <p className="text-sm text-slate-500">No detections above threshold.</p>}
+                {(uploadResult?.boxes || []).length === 0 && !uploadBusy && <p className="text-sm text-slate-500">No vehicle detections above threshold.</p>}
                 {(uploadResult?.boxes || []).map((b, i) => (
                   <div key={i} className="flex items-center justify-between rounded-md border border-slate-200 px-3 py-2 text-sm">
                     <span className="font-medium text-slate-900">{b.classLabel}</span>
                     <span className="font-mono text-slate-700">{Math.round(b.confidence * 100)}%</span>
+                  </div>
+                ))}
+                {(uploadResult?.plate?.boxes || []).length > 0 && <p className="pt-1 text-[11px] font-semibold uppercase tracking-wide text-slate-500">Plate Bounding Box</p>}
+                {(uploadResult?.plate?.boxes || []).map((b, i) => (
+                  <div key={`p-${i}`} className="flex items-center justify-between rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm">
+                    <span className="font-medium text-emerald-900">{b.label || 'License Plate'}</span>
+                    <span className="font-mono text-emerald-800">{Math.round((b.confidence || 0) * 100)}%</span>
                   </div>
                 ))}
               </div>
@@ -599,20 +632,22 @@ export function LiveMonitor() {
                     </div>
 
                     {/* Real detection overlay for USB and network cameras */}
-                    {detection?.boxes?.length ? (
+                    {(detection?.boxes?.length || detection?.plate?.boxes?.length) ? (
                       <div className="pointer-events-none absolute inset-0 z-10">
-                        {detection.boxes.map((b, i) => <BoxOverlay key={i} box={b} video={videoRefs.current[cam.id]} container={containerRefs.current[cam.id]} />)}
+                        {(detection?.boxes || []).map((b, i) => <BoxOverlay key={`v-${i}`} box={b} video={videoRefs.current[cam.id]} container={containerRefs.current[cam.id]} />)}
+                        {(detection?.plate?.boxes || []).map((b, i) => <BoxOverlay key={`p-${i}`} box={{ classLabel: b.label || 'Plate', confidence: b.confidence || 0, x: b.x, y: b.y, width: b.width, height: b.height }} video={videoRefs.current[cam.id]} container={containerRefs.current[cam.id]} color="sky" />)}
                       </div>
                     ) : null}
 
                     <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 p-3">
-                      <div className="ml-auto max-w-[340px] rounded-lg border border-white/10 bg-black/60 p-3 text-white backdrop-blur-sm">
+                      <div className="ml-auto max-w-[360px] rounded-lg border border-white/10 bg-black/60 p-3 text-white backdrop-blur-sm">
                         <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-300">Latest Detection</p>
                         {detection ? (
-                          <div className="mt-2 grid grid-cols-3 gap-2 text-xs">
+                          <div className="mt-2 grid grid-cols-2 gap-2 text-xs">
                             <div><p className="text-[10px] uppercase tracking-wide text-slate-400">Vehicle</p><p className="mt-0.5 font-medium text-slate-100">{detection.primaryClass || 'Unknown'}</p></div>
                             <div><p className="text-[10px] uppercase tracking-wide text-slate-400">Confidence</p><p className="mt-0.5 font-mono font-semibold text-slate-100">{detection.confidence != null ? `${Math.round(detection.confidence * 100)}%` : '—'}</p></div>
-                            <div><p className="text-[10px] uppercase tracking-wide text-slate-400">Time</p><p className="mt-0.5 text-slate-100">{fmt(detection.timestamp)}</p></div>
+                            <div><p className="text-[10px] uppercase tracking-wide text-slate-400">Plate</p><p className="mt-0.5 font-mono font-semibold text-slate-100">{detection.plate?.plateNumber || '—'}</p></div>
+                            <div><p className="text-[10px] uppercase tracking-wide text-slate-400">OCR Status</p><p className="mt-0.5 text-slate-100">{detection.plate?.status || ocrStatusByCamera[cam.id] || 'No Plate Found'}</p></div>
                           </div>
                         ) : <p className="mt-2 text-[11px] text-slate-400">No detection yet.</p>}
                       </div>
@@ -632,15 +667,16 @@ export function LiveMonitor() {
           <CardContent className="p-0">
             <div className="overflow-x-auto">
               <table className="min-w-full text-sm">
-                <thead className="bg-slate-50 text-left text-[11px] font-semibold uppercase tracking-wide text-slate-500"><tr><th className="px-4 py-3">Time</th><th className="px-4 py-3">Camera</th><th className="px-4 py-3">Vehicle</th><th className="px-4 py-3">Confidence</th><th className="px-4 py-3">Decision</th></tr></thead>
+                <thead className="bg-slate-50 text-left text-[11px] font-semibold uppercase tracking-wide text-slate-500"><tr><th className="px-4 py-3">Time</th><th className="px-4 py-3">Camera</th><th className="px-4 py-3">Vehicle</th><th className="px-4 py-3">Plate</th><th className="px-4 py-3">OCR</th><th className="px-4 py-3">Confidence</th></tr></thead>
                 <tbody className="divide-y divide-slate-100">
-                  {combinedHistory.length === 0 ? <tr><td colSpan={5} className="px-4 py-8 text-center text-sm text-slate-500">No detection results in this testing session.</td></tr> : combinedHistory.map(({ log, camera, role }) => (
+                  {combinedHistory.length === 0 ? <tr><td colSpan={6} className="px-4 py-8 text-center text-sm text-slate-500">No detection results in this testing session.</td></tr> : combinedHistory.map(({ log, camera, role }) => (
                     <tr key={log.id} className="hover:bg-slate-50/60">
                       <td className="px-4 py-3 text-slate-600">{fmt(log.timestamp)}</td>
                       <td className="px-4 py-3"><div className="font-medium text-slate-900">{roleLabel(role)}</div><div className="text-xs text-slate-500">{camera?.name || log.cameraId}</div></td>
                       <td className="px-4 py-3 text-slate-700">{log.primaryClass || '—'}</td>
+                      <td className="px-4 py-3 font-mono text-slate-800">{log.plate?.plateNumber || '—'}</td>
+                      <td className="px-4 py-3"><Badge variant={log.plate?.status === 'Text Recognized' ? 'success' : log.plate?.status === 'Recognition Failed' ? 'destructive' : 'secondary'}>{log.plate?.status || 'No Plate Found'}</Badge></td>
                       <td className="px-4 py-3 font-mono text-slate-700">{log.confidence != null ? `${Math.round(log.confidence * 100)}%` : '—'}</td>
-                      <td className="px-4 py-3"><Badge variant={log.decision === 'DETECTED' ? 'success' : log.decision === 'DETECTED_DUPLICATE' ? 'warning' : 'secondary'}>{log.decision}</Badge></td>
                     </tr>
                   ))}
                 </tbody>
@@ -655,11 +691,15 @@ export function LiveMonitor() {
             {!aiConnected && <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800"><AlertCircle className="mt-0.5 h-4 w-4 shrink-0" /><div><p className="font-medium">AI backend not fully connected</p><p className="mt-0.5">{health?.ai?.detail || 'Start the API server and configure ROBOFLOW_API_KEY.'}</p></div></div>}
             <div className="grid grid-cols-2 gap-3 text-sm">
               <div><p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Selected Camera</p><p className="mt-1 font-medium text-slate-900">{activeCamera?.name || '—'}</p></div>
-              <div><p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Gate</p><p className="mt-1 font-medium text-slate-900">{activeGate?.name || '—'}</p></div>
+              <div><p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Camera Source</p><p className="mt-1 font-medium text-slate-900">{activeCamera ? roleLabel(roleForCamera(activeCamera, cameras.findIndex(c => c.id === activeCamera.id))) : '—'}</p></div>
               <div><p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Vehicle Type</p><p className="mt-1 font-medium text-slate-900">{activeDetection?.primaryClass || '—'}</p></div>
-              <div><p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Confidence</p><p className="mt-1 font-mono font-medium text-slate-900">{activeDetection?.confidence != null ? `${Math.round(activeDetection.confidence * 100)}%` : '—'}</p></div>
-              <div className="col-span-2"><p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Timestamp</p><p className="mt-1 font-medium text-slate-900">{fmt(activeDetection?.timestamp)}</p></div>
+              <div><p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Vehicle Confidence</p><p className="mt-1 font-mono font-medium text-slate-900">{activeDetection?.confidence != null ? `${Math.round(activeDetection.confidence * 100)}%` : '—'}</p></div>
+              <div><p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Plate Number</p><p className="mt-1 font-mono font-medium text-slate-900">{activeDetection?.plate?.plateNumber || '—'}</p></div>
+              <div><p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">OCR Confidence</p><p className="mt-1 font-mono font-medium text-slate-900">{activeDetection?.plate?.confidence != null ? `${Math.round(activeDetection.plate.confidence * 100)}%` : '—'}</p></div>
+              <div><p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">OCR Status</p><p className="mt-1"><Badge variant={activeDetection?.plate?.status === 'Text Recognized' ? 'success' : activeDetection?.plate?.status === 'Recognition Failed' ? 'destructive' : 'secondary'}>{activeDetection?.plate?.status || (activeCamera ? ocrStatusByCamera[activeCamera.id] || 'No Plate Found' : 'No Plate Found')}</Badge></p></div>
+              <div><p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Timestamp</p><p className="mt-1 font-medium text-slate-900">{fmt(activeDetection?.timestamp)}</p></div>
               <div className="col-span-2"><p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Result</p><p className="mt-1 text-sm text-slate-700">{activeDetection?.reason || 'No real detection result selected.'}</p></div>
+              {activeDetection?.plate?.error && <div className="col-span-2"><p className="text-[11px] font-semibold uppercase tracking-wide text-rose-600">OCR Error</p><p className="mt-1 text-sm text-rose-700">{activeDetection.plate.error}</p></div>}
             </div>
             <p className="text-[11px] leading-5 text-slate-500">Testing mode: detection results are kept only in memory and are cleared on refresh/restart. Gate opening still requires authorization and safety sensor checks.</p>
           </CardContent>
@@ -669,7 +709,7 @@ export function LiveMonitor() {
   )
 }
 
-function BoxOverlay({ box, video, container }: { box: DetectionBox; video: HTMLVideoElement | null; container: HTMLDivElement | null }) {
+function BoxOverlay({ box, video, container, color = 'emerald' }: { box: DetectionBox; video: HTMLVideoElement | null; container: HTMLDivElement | null; color?: 'emerald' | 'sky' }) {
   if (box.width <= 0 || box.height <= 0) return null
   const nw = video?.videoWidth || 0
   const nh = video?.videoHeight || 0
@@ -687,14 +727,16 @@ function BoxOverlay({ box, video, container }: { box: DetectionBox; video: HTMLV
   const top = oy + (box.y / nh) * dh
   const width = (box.width / nw) * dw
   const height = (box.height / nh) * dh
+  const border = color === 'sky' ? 'border-sky-400/90' : 'border-emerald-400/90'
+  const text = color === 'sky' ? 'text-sky-200' : 'text-emerald-200'
   return (
-    <div className="absolute rounded-sm border-2 border-emerald-400/90" style={{ left: `${left}px`, top: `${top}px`, width: `${width}px`, height: `${height}px` }}>
-      <span className="absolute -top-6 left-0 whitespace-nowrap rounded bg-black/70 px-2 py-0.5 text-[10px] font-semibold text-emerald-200">{box.classLabel} {Math.round(box.confidence * 100)}%</span>
+    <div className={cn('absolute rounded-sm border-2', border)} style={{ left: `${left}px`, top: `${top}px`, width: `${width}px`, height: `${height}px` }}>
+      <span className={cn('absolute -top-6 left-0 whitespace-nowrap rounded bg-black/70 px-2 py-0.5 text-[10px] font-semibold', text)}>{box.classLabel} {Math.round(box.confidence * 100)}%</span>
     </div>
   )
 }
 
-function ImageBoxOverlay({ box, img, container }: { box: DetectionBox; img: HTMLImageElement | null; container: HTMLDivElement | null }) {
+function ImageBoxOverlay({ box, img, container, color = 'emerald' }: { box: DetectionBox; img: HTMLImageElement | null; container: HTMLDivElement | null; color?: 'emerald' | 'sky' }) {
   if (box.width <= 0 || box.height <= 0) return null
   const nw = img?.naturalWidth || 0
   const nh = img?.naturalHeight || 0
@@ -711,9 +753,11 @@ function ImageBoxOverlay({ box, img, container }: { box: DetectionBox; img: HTML
   const top = oy + (box.y / nh) * dh
   const width = (box.width / nw) * dw
   const height = (box.height / nh) * dh
+  const border = color === 'sky' ? 'border-sky-400/90' : 'border-emerald-400/90'
+  const text = color === 'sky' ? 'text-sky-200' : 'text-emerald-200'
   return (
-    <div className="absolute rounded-sm border-2 border-emerald-400/90" style={{ left: `${left}px`, top: `${top}px`, width: `${width}px`, height: `${height}px` }}>
-      <span className="absolute -top-6 left-0 whitespace-nowrap rounded bg-black/70 px-2 py-0.5 text-[10px] font-semibold text-emerald-200">{box.classLabel} {Math.round(box.confidence * 100)}%</span>
+    <div className={cn('absolute rounded-sm border-2', border)} style={{ left: `${left}px`, top: `${top}px`, width: `${width}px`, height: `${height}px` }}>
+      <span className={cn('absolute -top-6 left-0 whitespace-nowrap rounded bg-black/70 px-2 py-0.5 text-[10px] font-semibold', text)}>{box.classLabel} {Math.round(box.confidence * 100)}%</span>
     </div>
   )
 }

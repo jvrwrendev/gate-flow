@@ -1,6 +1,14 @@
 import { api } from './api';
 
 export type DetectionBox = { classLabel: string; confidence: number; x: number; y: number; width: number; height: number };
+export type PlateBox = { x: number; y: number; width: number; height: number; confidence: number; label: string };
+export type PlateResult = {
+  status: 'Processing' | 'Text Recognized' | 'Plate Detected' | 'No Plate Found' | 'Recognition Failed';
+  plateNumber: string | null;
+  confidence: number | null;
+  boxes: PlateBox[];
+  error?: string;
+};
 export type DetectionEvent = {
   id: string;
   timestamp: string;
@@ -15,6 +23,7 @@ export type DetectionEvent = {
   primaryClass: string | null;
   snapshotPath: string | null;
   boxes: DetectionBox[];
+  plate?: PlateResult;
 };
 
 export type AnalyzeDetectionResponse = {
@@ -22,6 +31,7 @@ export type AnalyzeDetectionResponse = {
   model?: string;
   detections?: Array<{ class: string; confidence: number; boundingBox: { x: number; y: number; width: number; height: number } }>;
   totalDetections?: number;
+  plate?: PlateResult;
   event?: DetectionEvent;
   sessionDetectionCount?: number;
   error?: string;

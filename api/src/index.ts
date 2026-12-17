@@ -74,6 +74,8 @@ async function handler(req: http.IncomingMessage, res: http.ServerResponse) {
           modelId: env.roboflowModelId,
           modelVersion: env.roboflowModelVersion,
           workspace: env.roboflowWorkspace,
+          workflowId: env.roboflowWorkflowId,
+          lprEnabled: env.roboflowLprEnabled,
           confidenceThreshold: getSetting('detection', { confidenceThreshold: env.confidenceThreshold }).confidenceThreshold,
           sessionDetectionCount: getSessionDetectionCount(),
         },
@@ -147,6 +149,7 @@ async function handler(req: http.IncomingMessage, res: http.ServerResponse) {
         model: result.model,
         detections: result.detections,
         totalDetections: result.totalDetections,
+        plate: result.plate,
         event: result.event,
         sessionDetectionCount: getSessionDetectionCount(),
       });
@@ -188,6 +191,7 @@ async function handler(req: http.IncomingMessage, res: http.ServerResponse) {
         model: result.model,
         detections: result.detections,
         totalDetections: result.totalDetections,
+        plate: result.plate,
         // Extra fields for existing UI/testing session.
         event: result.event,
         sessionDetectionCount: getSessionDetectionCount(),
