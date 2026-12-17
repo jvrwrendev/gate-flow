@@ -126,29 +126,33 @@ export function seedIfEmpty() {
   }
 
   const modelCount = (db.prepare('SELECT COUNT(*) as c FROM ai_models').get() as { c: number }).c;
+  const modelRow = {
+    id: 'MDL-ROBOFLOW-RFDETR',
+    provider: env.aiProvider,
+    model_id: env.roboflowModelId,
+    version: env.roboflowModelVersion,
+    workspace: env.roboflowWorkspace,
+    status: 'Active',
+    supported_classes: JSON.stringify([]), // RF-DETR: actual class names come from model predictions.
+    created_at: nowIso(),
+    updated_at: nowIso(),
+  };
   if (modelCount === 0) {
     db.prepare(`INSERT INTO ai_models (id,provider,model_id,version,workspace,status,supported_classes,created_at,updated_at)
-      VALUES (@id,@provider,@model_id,@version,@workspace,@status,@supported_classes,@created_at,@updated_at)`).run({
-      id: 'MDL-ROBOFLOW-VEHICLE',
-      provider: env.aiProvider,
-      model_id: env.roboflowModelId,
-      version: env.roboflowModelVersion,
-      workspace: env.roboflowWorkspace,
-      status: 'Active',
-      supported_classes: JSON.stringify(['Bus','Car','Jeepney','Motorcycle','Tricycle','Truck','Van']),
-      created_at: nowIso(),
-      updated_at: nowIso(),
-    });
+      VALUES (@id,@provider,@model_id,@version,@workspace,@status,@supported_classes,@created_at,@updated_at)`).run(modelRow);
   } else {
-    // Keep the model catalog in sync when Roboflow env values change (e.g. version 1 -> 2).
-    db.prepare(`UPDATE ai_models SET provider=@provider, model_id=@model_id, version=@version, workspace=@workspace, updated_at=@updated_at WHERE id=@id`).run({
-      id: 'MDL-ROBOFLOW-VEHICLE',
-      provider: env.aiProvider,
-      model_id: env.roboflowModelId,
-      version: env.roboflowModelVersion,
-      workspace: env.roboflowWorkspace,
-      updated_at: nowIso(),
+    // Keep catalog in sync when model env changes.
+    db.prepare(`UPDATE ai_models SET provider=@provider, model_id=@model_id, version=@version, workspace=@workspace, supported_classes=@supported_classes, updated_at=@updated_at WHERE id=@id`).run({
+      id: 'MDL-ROBOFLOW-RFDETR',
+      provider: modelRow.provider,
+      model_id: modelRow.model_id,
+      version: modelRow.version,
+      workspace: modelRow.workspace,
+      supported_classes: modelRow.supported_classes,
+      updated_at: modelRow.updated_at,
     });
+    // Remove obsolete previous model row if present.
+    db.prepare(`DELETE FROM ai_models WHERE id = ?`).run('MDL-ROBOFLOW-VEHICLE');
   }
 
   const settingsCount = (db.prepare('SELECT COUNT(*) as c FROM app_settings').get() as { c: number }).c;

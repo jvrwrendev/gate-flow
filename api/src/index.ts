@@ -1,10 +1,10 @@
 import http from 'node:http';
 import { URL } from 'node:url';
-import { assertRoboflowStartupConfig, env, SUPPORTED_VEHICLE_CLASSES } from './config/env.ts';
+import { assertRoboflowStartupConfig, env } from './config/env.ts';
 import { db, seedIfEmpty, getSetting, setSetting } from './db/database.ts';
 import { sendJson, sendBuffer, readJsonBody, getAuthToken } from './utils/http.ts';
 import { getInferenceProvider } from './services/inference/index.ts';
-import { detectFromImage, listDetectionEvents, getDetectionEvent } from './services/detection/VehicleDetectionService.ts';
+import { clearSessionDetections, detectFromImage, getDetectionEvent, getSessionDetectionCount, listDetectionEvents } from './services/detection/VehicleDetectionService.ts';
 import { listCameras, getCamera, updateCamera, captureCameraFrame, getCameraRuntimeStatus } from './services/camera/CameraFrameService.ts';
 import { evaluateGateAction, applyGateAction, setGateSafety, listGateEvents } from './services/gate/GateDecisionService.ts';
 import { startCameraPolling } from './services/camera/CameraPollingService.ts';
@@ -66,7 +66,18 @@ async function handler(req: http.IncomingMessage, res: http.ServerResponse) {
       const models = db.prepare('SELECT * FROM ai_models ORDER BY created_at DESC').all();
       const provider = getInferenceProvider();
       const health = await provider.health();
-      return sendJson(res, 200, { models, runtime: { provider: provider.name, ...health, supportedClasses: SUPPORTED_VEHICLE_CLASSES, confidenceThreshold: getSetting('detection', { confidenceThreshold: env.confidenceThreshold }).confidenceThreshold } });
+      return sendJson(res, 200, {
+        models,
+        runtime: {
+          provider: provider.name,
+          ...health,
+          modelId: env.roboflowModelId,
+          modelVersion: env.roboflowModelVersion,
+          workspace: env.roboflowWorkspace,
+          confidenceThreshold: getSetting('detection', { confidenceThreshold: env.confidenceThreshold }).confidenceThreshold,
+          sessionDetectionCount: getSessionDetectionCount(),
+        },
+      });
     }
 
     // Settings
@@ -121,7 +132,7 @@ async function handler(req: http.IncomingMessage, res: http.ServerResponse) {
       if (!cam) return notFound(res);
       const t = (cam.source_type || '').toLowerCase();
       if (t === 'usb-browser' || t === 'usb') {
-        return sendJson(res, 400, { error: 'USB camera is browser-managed. Capture a frame in the browser and POST it to /api/detections/analyze.' });
+        return sendJson(res, 400, { success: false, error: 'USB camera is browser-managed. Capture a frame in the browser and POST it to /api/detections/analyze.' });
       }
       const { buffer, mimeType } = await captureCameraFrame(camId);
       const result = await detectFromImage({
@@ -131,24 +142,56 @@ async function handler(req: http.IncomingMessage, res: http.ServerResponse) {
         mimeType,
         source: 'camera',
       });
-      return sendJson(res, 200, result);
+      return sendJson(res, 200, {
+        success: true,
+        model: result.model,
+        detections: result.detections,
+        totalDetections: result.totalDetections,
+        event: result.event,
+        sessionDetectionCount: getSessionDetectionCount(),
+      });
     }
 
-    // Detections
+    // Detections (testing mode: in-memory only, no DB persistence)
     if (method === 'GET' && pathname === '/api/detections') {
       const limit = Number(url.searchParams.get('limit') || '50');
       const cameraId = url.searchParams.get('cameraId') || undefined;
-      return sendJson(res, 200, { detections: listDetectionEvents(limit, cameraId) });
+      return sendJson(res, 200, { detections: listDetectionEvents(limit, cameraId), totalDetections: getSessionDetectionCount() });
+    }
+    if ((method === 'DELETE' || method === 'POST') && (pathname === '/api/detections/session' || pathname === '/api/detections/clear')) {
+      clearSessionDetections();
+      return sendJson(res, 200, { success: true, cleared: true, totalDetections: 0 });
     }
     if (method === 'POST' && pathname === '/api/detections/analyze') {
       const body = await readJsonBody<any>(req, 12 * 1024 * 1024);
       const cameraId = String(body.cameraId || 'CAM-01');
       const cam = getCamera(cameraId);
       const gateId = String(body.gateId || cam?.gate_id || 'GT-01');
-      const imageBase64 = String(body.imageBase64 || '');
-      if (!imageBase64) return sendJson(res, 400, { error: 'imageBase64 is required' });
-      const result = await detectFromImage({ cameraId, gateId, imageBase64, mimeType: body.mimeType, source: body.source || 'manual' });
-      return sendJson(res, 200, result);
+      const imageBase64 = String(body.imageBase64 || '').trim();
+      const mimeType = String(body.mimeType || 'image/jpeg').trim() || 'image/jpeg';
+      if (!imageBase64) return sendJson(res, 400, { success: false, error: 'imageBase64 is required' });
+      if (!/^image\/(jpeg|jpg|png|webp|bmp)$/i.test(mimeType)) {
+        return sendJson(res, 400, { success: false, error: 'Unsupported image format. Use JPEG, PNG, WEBP, or BMP.' });
+      }
+
+      const result = await detectFromImage({
+        cameraId,
+        gateId,
+        imageBase64,
+        mimeType,
+        source: body.source === 'upload' ? 'upload' : body.source === 'camera' ? 'camera' : 'manual',
+        confidenceThreshold: typeof body.confidenceThreshold === 'number' ? body.confidenceThreshold : undefined,
+      });
+
+      return sendJson(res, 200, {
+        success: true,
+        model: result.model,
+        detections: result.detections,
+        totalDetections: result.totalDetections,
+        // Extra fields for existing UI/testing session.
+        event: result.event,
+        sessionDetectionCount: getSessionDetectionCount(),
+      });
     }
     const detId = parseId(pathname, '/api/detections/');
     if (detId && method === 'GET' && pathname === `/api/detections/${encodeURIComponent(detId)}`) {
@@ -208,6 +251,11 @@ const server = http.createServer((req, res) => {
 server.listen(env.port, () => {
   console.log(`[gateguard-api] listening on http://localhost:${env.port}`);
   console.log(`[gateguard-api] provider=${env.aiProvider} model=${env.roboflowModelId}/${env.roboflowModelVersion}`);
-  // Start polling only when at least one camera has a source URL configured.
-  try { startCameraPolling(); } catch (e) { console.warn('[gateguard-api] polling not started', (e as any)?.message || e); }
+  // AI testing mode: do not auto-poll cameras to avoid unnecessary API calls / DB usage.
+  // Manual Start Detection (USB browser) and camera detect/upload endpoints remain available.
+  if (process.env.ENABLE_CAMERA_POLLING === 'true') {
+    try { startCameraPolling(); } catch (e) { console.warn('[gateguard-api] polling not started', (e as any)?.message || e); }
+  } else {
+    console.log('[gateguard-api] camera polling disabled (testing mode)');
+  }
 });

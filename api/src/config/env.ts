@@ -7,6 +7,8 @@ function num(name: string, fallback: number): number {
   return Number.isFinite(n) ? n : fallback;
 }
 
+const roboflowApiUrl = (process.env.ROBOFLOW_API_URL || process.env.ROBOFLOW_INFERENCE_URL || 'https://serverless.roboflow.com').replace(/\/$/, '');
+
 export const env = {
   port: num('PORT', 4000),
   databaseUrl: process.env.DATABASE_URL || './data/gateguard.db',
@@ -14,10 +16,12 @@ export const env = {
   aiProvider: (process.env.AI_PROVIDER || 'roboflow') as AiProviderName,
   roboflowApiKey: process.env.ROBOFLOW_API_KEY || '',
   roboflowApiKeyTransport: (process.env.ROBOFLOW_API_KEY_TRANSPORT || 'header').trim().toLowerCase() as 'header' | 'query' | 'both',
-  roboflowWorkspace: process.env.ROBOFLOW_WORKSPACE || 'thesis-vdkcz',
-  roboflowModelId: process.env.ROBOFLOW_MODEL_ID || 'vehicle-classification-philippines',
-  roboflowModelVersion: process.env.ROBOFLOW_MODEL_VERSION || '2',
-  roboflowInferenceUrl: (process.env.ROBOFLOW_INFERENCE_URL || 'https://serverless.roboflow.com').replace(/\/$/, ''),
+  roboflowWorkspace: process.env.ROBOFLOW_WORKSPACE || 'angelos-workspace-kdakl',
+  roboflowModelId: process.env.ROBOFLOW_MODEL_ID || 'gateguard-ai',
+  // Verify the published version in Roboflow's Hosted Inference API snippet before use.
+  roboflowModelVersion: (process.env.ROBOFLOW_MODEL_VERSION || '2').trim(),
+  roboflowApiUrl,
+  roboflowInferenceUrl: roboflowApiUrl,
   confidenceThreshold: Math.min(1, Math.max(0, num('DETECTION_CONFIDENCE_THRESHOLD', 0.6))),
   duplicateWindowSeconds: Math.max(1, num('DETECTION_DUPLICATE_WINDOW_SECONDS', 15)),
   cameraFrameSampleMs: Math.max(500, num('CAMERA_FRAME_SAMPLE_MS', 1500)),
@@ -51,7 +55,7 @@ export function roboflowConfigIssues(): ConfigIssue[] {
     issues.push({
       field: 'ROBOFLOW_MODEL_ID',
       severity: 'error',
-      message: 'ROBOFLOW_MODEL_ID must be the model/project ID only, not a URL. Use the value from Roboflow’s Hosted Inference API snippet (for example vehicle-classification-philippines), not universe.roboflow.com/...',
+      message: 'ROBOFLOW_MODEL_ID must be the model/project ID only, not a URL. Use the project slug from the Roboflow Hosted Inference API snippet (for example gateguard-ai), not a Universe URL or display name.',
     });
   } else if (modelId.includes('/') || modelId.includes('\\')) {
     issues.push({
@@ -88,30 +92,23 @@ export function roboflowConfigIssues(): ConfigIssue[] {
   if (parsedInferenceUrl) {
     if (parsedInferenceUrl.protocol !== 'http:' && parsedInferenceUrl.protocol !== 'https:') {
       issues.push({
-        field: 'ROBOFLOW_INFERENCE_URL',
+        field: 'ROBOFLOW_API_URL',
         severity: 'error',
-        message: 'ROBOFLOW_INFERENCE_URL must use http or https.',
+        message: 'ROBOFLOW_API_URL must use http or https.',
       });
     }
     if (/universe\.roboflow\.com/i.test(parsedInferenceUrl.hostname)) {
       issues.push({
-        field: 'ROBOFLOW_INFERENCE_URL',
+        field: 'ROBOFLOW_API_URL',
         severity: 'error',
-        message: 'ROBOFLOW_INFERENCE_URL must be the hosted inference API base (https://detect.roboflow.com), not the Universe page URL.',
+        message: 'ROBOFLOW_API_URL must be the hosted inference API base (https://serverless.roboflow.com), not the Universe page URL.',
       });
     }
     if (/^(serverless|detect)\.roboflow\.com$/i.test(parsedInferenceUrl.hostname) && parsedInferenceUrl.pathname !== '/') {
       issues.push({
-        field: 'ROBOFLOW_INFERENCE_URL',
+        field: 'ROBOFLOW_API_URL',
         severity: 'error',
-        message: 'ROBOFLOW_INFERENCE_URL must be only the Roboflow inference base URL. The model ID and version are appended automatically; remove them from the URL.',
-      });
-    }
-    if (/detect\.roboflow\.com/i.test(parsedInferenceUrl.hostname)) {
-      issues.push({
-        field: 'ROBOFLOW_INFERENCE_URL',
-        severity: 'warning',
-        message: 'ROBOFLOW_INFERENCE_URL uses the legacy detect.roboflow.com endpoint. Prefer https://serverless.roboflow.com with header-based API-key transport.',
+        message: 'ROBOFLOW_API_URL must be only the Roboflow inference base URL. The model ID and version are appended automatically; remove them from the URL.',
       });
     }
   }
@@ -153,5 +150,6 @@ export function assertRoboflowStartupConfig(): void {
   }
 }
 
-export const SUPPORTED_VEHICLE_CLASSES = ['Bus', 'Car', 'Jeepney', 'Motorcycle', 'Tricycle', 'Truck', 'Van'] as const;
-export type SupportedVehicleClass = typeof SUPPORTED_VEHICLE_CLASSES[number];
+// Vehicle classes are read from actual model predictions (RF-DETR). Do not hardcode.
+export const SUPPORTED_VEHICLE_CLASSES: readonly string[] = [];
+export type SupportedVehicleClass = string;

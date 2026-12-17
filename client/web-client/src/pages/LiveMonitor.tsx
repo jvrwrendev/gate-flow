@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Maximize2, Minimize2, RefreshCw, VideoOff, WifiOff, ScanSearch, AlertCircle, Play, Square, Cpu, Camera as CameraIcon } from 'lucide-react'
+import { Maximize2, Minimize2, RefreshCw, VideoOff, WifiOff, ScanSearch, AlertCircle, Play, Square, Cpu, Camera as CameraIcon, Upload, Trash2 } from 'lucide-react'
 import { useApp } from '@/context/AppContext'
 import { useToast } from '@/components/ui/Toast'
 import { Badge } from '@/components/ui/Badge'
@@ -39,7 +39,7 @@ function normalizeSourceType(value: string | undefined): SourceType {
 export function LiveMonitor() {
   const { data } = useApp()
   const { toast } = useToast()
-  const { detections, cameras: apiCameras, health, refresh } = useDetectionFeed({ pollMs: 4000, limit: 50 })
+  const { detections, cameras: apiCameras, health, refresh, sessionDetectionCount, setDetections, setSessionDetectionCount } = useDetectionFeed({ pollMs: 4000, limit: 50 })
   const [now, setNow] = useState(new Date())
   const [activeCameraId, setActiveCameraId] = useState('')
   const [busyId, setBusyId] = useState<string | null>(null)
@@ -55,6 +55,15 @@ export function LiveMonitor() {
   const [usbErrors, setUsbErrors] = useState<Record<string, string | null>>({})
   const [detecting, setDetecting] = useState<Record<string, boolean>>({})
   const [frameLoading, setFrameLoading] = useState<Record<string, boolean>>({})
+  const [confidenceThreshold, setConfidenceThreshold] = useState(0.6)
+  const [uploadBusy, setUploadBusy] = useState(false)
+  const [clearing, setClearing] = useState(false)
+  const [uploadPreview, setUploadPreview] = useState<{ name: string; url: string } | null>(null)
+  const [uploadResult, setUploadResult] = useState<DetectionEvent | null>(null)
+  const [uploadImgTick, setUploadImgTick] = useState(0)
+  const uploadInputRef = useRef<HTMLInputElement | null>(null)
+  const uploadImgRef = useRef<HTMLImageElement | null>(null)
+  const uploadContainerRef = useRef<HTMLDivElement | null>(null)
   const containerRefs = useRef<Record<string, HTMLDivElement | null>>({})
   const videoRefs = useRef<Record<string, HTMLVideoElement | null>>({})
   const canvasRefs = useRef<Record<string, HTMLCanvasElement | null>>({})
@@ -225,6 +234,12 @@ export function LiveMonitor() {
     return s
   }
 
+  useEffect(() => {
+    detectionApi.settings().then((s: any) => {
+      if (typeof s?.confidenceThreshold === 'number') setConfidenceThreshold(s.confidenceThreshold)
+    }).catch(() => {})
+  }, [])
+
   const analyzeUsbFrame = async (cameraId: string) => {
     if (analyzing.current[cameraId]) return
     const video = videoRefs.current[cameraId]
@@ -243,9 +258,10 @@ export function LiveMonitor() {
       const imageBase64 = dataUrl.split(',')[1] || ''
       if (!imageBase64) throw new Error('Failed to capture frame')
       const cam = cameras.find(c => c.id === cameraId)
-      const res = await detectionApi.analyze({ cameraId, gateId: cam?.gateId, imageBase64, mimeType: 'image/jpeg', source: 'camera' })
+      const res = await detectionApi.analyze({ cameraId, gateId: cam?.gateId, imageBase64, mimeType: 'image/jpeg', source: 'camera', confidenceThreshold })
       setUsbErrors(p => ({ ...p, [cameraId]: null }))
-      if (!res.event.primaryClass) toast('No vehicle detected', 'info', res.event.reason)
+      const primary = res.event?.primaryClass || res.detections?.[0]?.class
+      if (!primary) toast('No vehicle detected', 'info', res.event?.reason || 'No vehicle detected above confidence threshold.')
       await refresh()
     } catch (e: any) {
       const msg = e?.message || 'Failed to analyze frame'
@@ -286,11 +302,81 @@ export function LiveMonitor() {
     for (const s of Object.values(streamRefs.current)) s.getTracks().forEach(tr => tr.stop())
   }, [])
 
+  const clearResults = async () => {
+    setClearing(true)
+    try {
+      await detectionApi.clearSession()
+      setDetections([])
+      setSessionDetectionCount(0)
+      setUploadResult(null)
+      if (uploadPreview?.url) URL.revokeObjectURL(uploadPreview.url)
+      setUploadPreview(null)
+      toast('Results cleared', 'success', 'Temporary detection results were cleared.')
+      await refresh()
+    } catch (e: any) {
+      toast('Clear failed', 'error', e?.message || 'Could not clear results')
+    } finally {
+      setClearing(false)
+    }
+  }
+
+  const onUploadImage = async (file: File | null) => {
+    if (!file) return
+    if (!/^image\/(jpeg|jpg|png|webp|bmp)$/i.test(file.type)) {
+      toast('Unsupported image', 'error', 'Use JPEG, PNG, WEBP, or BMP.')
+      return
+    }
+    const cameraId = activeCamera?.id || cameras[0]?.id || 'CAM-01'
+    const cam = cameras.find(c => c.id === cameraId)
+    if (uploadPreview?.url) URL.revokeObjectURL(uploadPreview.url)
+    const url = URL.createObjectURL(file)
+    setUploadPreview({ name: file.name, url })
+    setUploadBusy(true)
+    try {
+      const base64 = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader()
+        reader.onerror = () => reject(new Error('Failed to read image file'))
+        reader.onload = () => {
+          const result = String(reader.result || '')
+          const value = result.split(',')[1] || ''
+          if (!value) reject(new Error('Invalid image file'))
+          else resolve(value)
+        }
+        reader.readAsDataURL(file)
+      })
+      const res = await detectionApi.analyze({
+        cameraId,
+        gateId: cam?.gateId,
+        imageBase64: base64,
+        mimeType: file.type || 'image/jpeg',
+        source: 'upload',
+        confidenceThreshold,
+      })
+      if (res.event) setUploadResult(res.event)
+      const count = res.totalDetections ?? res.detections?.length ?? 0
+      toast(count > 0 ? 'Detection completed' : 'No vehicle detected', count > 0 ? 'success' : 'info',
+        count > 0 ? `${count} detection(s) returned by ${res.model || 'model'}.` : 'The model returned no detections above the confidence threshold.')
+      await refresh()
+    } catch (e: any) {
+      toast('Upload detection failed', 'error', e?.message || 'Could not analyze image')
+    } finally {
+      setUploadBusy(false)
+      if (uploadInputRef.current) uploadInputRef.current.value = ''
+    }
+  }
+
+  const saveThreshold = async (value: number) => {
+    setConfidenceThreshold(value)
+    try { await detectionApi.updateSettings({ confidenceThreshold: value }) } catch { /* keep local value */ }
+  }
+
   const runNetworkDetection = async (cameraId: string) => {
     setBusyId(cameraId)
     try {
       const res = await detectionApi.detectCamera(cameraId)
-      toast('Detection completed', 'success', res.event.primaryClass ? `${res.event.primaryClass} (${Math.round((res.event.confidence || 0) * 100)}%)` : res.event.reason)
+      const primary = res.event?.primaryClass || res.detections?.[0]?.class
+      const confidence = res.event?.confidence ?? res.detections?.[0]?.confidence
+      toast('Detection completed', 'success', primary ? `${primary} (${Math.round((confidence || 0) * 100)}%)` : (res.event?.reason || 'No vehicle detected.'))
       setFrameKeys(k => ({ ...k, [cameraId]: Date.now() }))
       await refresh()
       setActiveCameraId(cameraId)
@@ -330,7 +416,7 @@ export function LiveMonitor() {
     <div className="space-y-5">
       <PageHeader
         title="Live Monitoring"
-        description="Entrance and exit camera monitoring with real AI vehicle detection (Roboflow). Supports browser USB cameras, HTTP snapshots, and RTSP."
+        description="Entrance and exit camera monitoring with real AI vehicle detection (RF-DETR). Supports browser USB cameras, HTTP snapshots, RTSP, and image upload testing."
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <label className="flex items-center gap-2 rounded-md border border-slate-200 bg-white px-3 py-2 text-xs text-slate-600">
@@ -338,17 +424,68 @@ export function LiveMonitor() {
               <input type="number" min={1000} max={60000} step={500} value={intervalMs} onChange={e => setIntervalMs(Math.max(1000, Number(e.target.value) || 3000))} className="w-20 rounded border border-slate-200 px-2 py-1 text-sm text-slate-900" aria-label="Inference interval in milliseconds" />
               ms
             </label>
+            <label className="flex items-center gap-2 rounded-md border border-slate-200 bg-white px-3 py-2 text-xs text-slate-600">
+              Confidence
+              <input type="number" min={0} max={100} step={5} value={Math.round(confidenceThreshold * 100)} onChange={e => void saveThreshold(Math.max(0, Math.min(1, (Number(e.target.value) || 0) / 100)))} className="w-16 rounded border border-slate-200 px-2 py-1 text-sm text-slate-900" aria-label="Confidence threshold percent" />
+              %
+            </label>
+            <input ref={uploadInputRef} type="file" accept="image/jpeg,image/png,image/webp,image/bmp" className="hidden" onChange={e => void onUploadImage(e.target.files?.[0] || null)} />
+            <Button variant="outline" onClick={() => uploadInputRef.current?.click()} disabled={uploadBusy}><Upload className="h-4 w-4" />{uploadBusy ? 'Analyzing...' : 'Upload Image'}</Button>
+            <Button variant="outline" onClick={() => void clearResults()} disabled={clearing}><Trash2 className="h-4 w-4" />{clearing ? 'Clearing...' : 'Clear Results'}</Button>
             <Button variant="outline" onClick={() => { refresh(); cameras.forEach(c => refreshFrame(c.id)); }}><RefreshCw className="h-4 w-4" />Refresh</Button>
           </div>
         }
       />
 
-      <div className="grid gap-4 xl:grid-cols-4">
+      <div className="grid gap-4 xl:grid-cols-5">
         <div className="rounded-lg border border-slate-200 bg-white p-4"><p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-500">Current Date</p><p className="mt-1 text-sm font-semibold text-slate-900">{now.toLocaleDateString('en-PH', { timeZone: 'Asia/Manila', weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })}</p></div>
         <div className="rounded-lg border border-slate-200 bg-white p-4"><p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-500">Current Time</p><p className="mt-1 font-mono text-sm font-semibold text-slate-900">{formatTime(now.toISOString())}</p></div>
         <div className="rounded-lg border border-slate-200 bg-white p-4"><p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-500">Assigned Gate</p><p className="mt-1 text-sm font-semibold text-slate-900">{activeGate?.name || 'Unassigned'}</p><p className="mt-0.5 text-xs text-slate-500">{activeCamera?.name || 'No active camera'}</p></div>
         <div className="rounded-lg border border-slate-200 bg-white p-4"><p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-500">AI Model Status</p><p className={cn('mt-1 text-sm font-semibold', aiConnected ? 'text-emerald-700' : 'text-amber-700')}>{aiConnected ? 'Connected' : 'Not connected'}</p><p className="mt-0.5 truncate text-xs text-slate-500">{health?.ai?.detail || 'Backend not reachable'}</p></div>
+        <div className="rounded-lg border border-slate-200 bg-white p-4"><p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-500">Session Detections</p><p className="mt-1 text-sm font-semibold text-slate-900">{sessionDetectionCount}</p><p className="mt-0.5 text-xs text-slate-500">Temporary testing memory only</p></div>
       </div>
+
+      {uploadPreview && (
+        <Card>
+          <CardHeader className="border-b border-slate-100 pb-4">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <CardTitle className="text-base">Uploaded Image Test</CardTitle>
+                <p className="mt-1 text-xs text-slate-500">{uploadPreview.name} · analyzed with current confidence threshold ({Math.round(confidenceThreshold * 100)}%)</p>
+              </div>
+              <Badge variant={uploadResult?.boxes?.length ? 'success' : 'secondary'}>{uploadResult?.boxes?.length ?? 0} detection(s)</Badge>
+            </div>
+          </CardHeader>
+          <CardContent className="grid gap-4 p-4 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,0.8fr)]">
+            <div className="relative overflow-hidden rounded-xl border border-slate-200 bg-slate-950">
+              <div ref={uploadContainerRef} className="relative aspect-video min-h-[260px] w-full">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img ref={uploadImgRef} src={uploadPreview.url} alt={uploadPreview.name} className="h-full w-full object-contain bg-slate-950" onLoad={() => setUploadImgTick(t => t + 1)} />
+                {uploadResult?.boxes?.length ? (
+                  <div className="pointer-events-none absolute inset-0 z-10" data-tick={uploadImgTick}>
+                    {uploadResult.boxes.map((b, i) => <ImageBoxOverlay key={i} box={b} img={uploadImgRef.current} container={uploadContainerRef.current} />)}
+                  </div>
+                ) : null}
+              </div>
+            </div>
+            <div className="space-y-3">
+              <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Result</p>
+                <p className="mt-1 text-sm font-medium text-slate-900">{uploadResult?.reason || (uploadBusy ? 'Analyzing uploaded image...' : 'Run an upload to see results.')}</p>
+              </div>
+              <div className="space-y-2">
+                {(uploadResult?.boxes || []).length === 0 && !uploadBusy && <p className="text-sm text-slate-500">No detections above threshold.</p>}
+                {(uploadResult?.boxes || []).map((b, i) => (
+                  <div key={i} className="flex items-center justify-between rounded-md border border-slate-200 px-3 py-2 text-sm">
+                    <span className="font-medium text-slate-900">{b.classLabel}</span>
+                    <span className="font-mono text-slate-700">{Math.round(b.confidence * 100)}%</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </CardContent>
+        </Card>
+      )}
 
       {cameras.length === 0 ? (
         <Card><CardContent className="py-12 text-center text-sm text-slate-500">No cameras available for live monitoring.</CardContent></Card>
@@ -497,7 +634,7 @@ export function LiveMonitor() {
               <table className="min-w-full text-sm">
                 <thead className="bg-slate-50 text-left text-[11px] font-semibold uppercase tracking-wide text-slate-500"><tr><th className="px-4 py-3">Time</th><th className="px-4 py-3">Camera</th><th className="px-4 py-3">Vehicle</th><th className="px-4 py-3">Confidence</th><th className="px-4 py-3">Decision</th></tr></thead>
                 <tbody className="divide-y divide-slate-100">
-                  {combinedHistory.length === 0 ? <tr><td colSpan={5} className="px-4 py-8 text-center text-sm text-slate-500">No real detection events yet.</td></tr> : combinedHistory.map(({ log, camera, role }) => (
+                  {combinedHistory.length === 0 ? <tr><td colSpan={5} className="px-4 py-8 text-center text-sm text-slate-500">No detection results in this testing session.</td></tr> : combinedHistory.map(({ log, camera, role }) => (
                     <tr key={log.id} className="hover:bg-slate-50/60">
                       <td className="px-4 py-3 text-slate-600">{fmt(log.timestamp)}</td>
                       <td className="px-4 py-3"><div className="font-medium text-slate-900">{roleLabel(role)}</div><div className="text-xs text-slate-500">{camera?.name || log.cameraId}</div></td>
@@ -524,7 +661,7 @@ export function LiveMonitor() {
               <div className="col-span-2"><p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Timestamp</p><p className="mt-1 font-medium text-slate-900">{fmt(activeDetection?.timestamp)}</p></div>
               <div className="col-span-2"><p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Result</p><p className="mt-1 text-sm text-slate-700">{activeDetection?.reason || 'No real detection result selected.'}</p></div>
             </div>
-            <p className="text-[11px] leading-5 text-slate-500">Note: this model classifies vehicle type only. It does not provide license plate recognition or vehicle color. Gate opening requires authorization and safety sensor checks.</p>
+            <p className="text-[11px] leading-5 text-slate-500">Testing mode: detection results are kept only in memory and are cleared on refresh/restart. Gate opening still requires authorization and safety sensor checks.</p>
           </CardContent>
         </Card>
       </div>
@@ -537,7 +674,31 @@ function BoxOverlay({ box, video, container }: { box: DetectionBox; video: HTMLV
   const nw = video?.videoWidth || 0
   const nh = video?.videoHeight || 0
   if (!nw || !nh || !container) return null
-  // Video uses object-contain; map frame coordinates into the letterboxed display area.
+  // Media uses object-contain; map frame coordinates into the letterboxed display area.
+  const cw = container.clientWidth
+  const ch = container.clientHeight
+  if (!cw || !ch) return null
+  const scale = Math.min(cw / nw, ch / nh)
+  const dw = nw * scale
+  const dh = nh * scale
+  const ox = (cw - dw) / 2
+  const oy = (ch - dh) / 2
+  const left = ox + (box.x / nw) * dw
+  const top = oy + (box.y / nh) * dh
+  const width = (box.width / nw) * dw
+  const height = (box.height / nh) * dh
+  return (
+    <div className="absolute rounded-sm border-2 border-emerald-400/90" style={{ left: `${left}px`, top: `${top}px`, width: `${width}px`, height: `${height}px` }}>
+      <span className="absolute -top-6 left-0 whitespace-nowrap rounded bg-black/70 px-2 py-0.5 text-[10px] font-semibold text-emerald-200">{box.classLabel} {Math.round(box.confidence * 100)}%</span>
+    </div>
+  )
+}
+
+function ImageBoxOverlay({ box, img, container }: { box: DetectionBox; img: HTMLImageElement | null; container: HTMLDivElement | null }) {
+  if (box.width <= 0 || box.height <= 0) return null
+  const nw = img?.naturalWidth || 0
+  const nh = img?.naturalHeight || 0
+  if (!nw || !nh || !container) return null
   const cw = container.clientWidth
   const ch = container.clientHeight
   if (!cw || !ch) return null

@@ -9,17 +9,19 @@ export function useDetectionFeed(opts?: { cameraId?: string; pollMs?: number; li
   const [health, setHealth] = useState<any>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [sessionDetectionCount, setSessionDetectionCount] = useState(0);
 
   const refresh = useCallback(async () => {
     try {
       const [h, cams, dets] = await Promise.all([
         detectionApi.health().catch((e) => ({ ok: false, error: e?.message || String(e) })),
         detectionApi.cameras().catch(() => ({ cameras: [] as CameraRuntime[] })),
-        detectionApi.detections({ limit, cameraId: opts?.cameraId }).catch(() => ({ detections: [] as DetectionEvent[] })),
+        detectionApi.detections({ limit, cameraId: opts?.cameraId }).catch(() => ({ detections: [] as DetectionEvent[], totalDetections: 0 })),
       ]);
       setHealth(h);
       setCameras((cams as any).cameras || []);
       setDetections((dets as any).detections || []);
+      setSessionDetectionCount(Number((dets as any).totalDetections || 0));
       setError(null);
     } catch (e: any) {
       setError(e?.message || 'Failed to load detection feed');
@@ -42,5 +44,5 @@ export function useDetectionFeed(opts?: { cameraId?: string; pollMs?: number; li
     return map;
   }, [detections]);
 
-  return { detections, cameras, health, error, loading, refresh, latestByCamera };
+  return { detections, cameras, health, error, loading, refresh, latestByCamera, sessionDetectionCount, setDetections, setSessionDetectionCount };
 }

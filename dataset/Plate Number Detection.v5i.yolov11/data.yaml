@@ -1,0 +1,13 @@
+train: ../train/images
+val: ../valid/images
+test: ../test/images
+
+nc: 1
+names: ['plateNumber']
+
+roboflow:
+  workspace: kurt-4w5dv
+  project: plate-number-detection-fvpwv
+  version: 5
+  license: CC BY 4.0
+  url: https://universe.roboflow.com/kurt-4w5dv/plate-number-detection-fvpwv/dataset/5

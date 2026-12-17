@@ -21,12 +21,12 @@ export function RecognitionLogDetails() {
     detectionApi.detections({ limit: 200 }).then(res => {
       const found = (res.detections || []).find(d => d.id === id) || null
       setLog(found)
-      if (!found) setError('Detection event not found.')
-    }).catch((e: any) => setError(e?.message || 'Failed to load detection event'))
+      if (!found) setError('Detection result not found in current testing session (results are memory-only).')
+    }).catch((e: any) => setError(e?.message || 'Failed to load detection result'))
   }, [id])
 
   const cameraName = (cameraId: string) => data.cameras.find(c => c.id === cameraId)?.name || cameraId
-  const gateName = (gateId: string) => data.gates.find(g => g.id === gateId)?.name || gateId
+  const gateName = (gateId?: string | null) => gateId ? (data.gates.find(g => g.id === gateId)?.name || gateId) : '—'
 
   if (!log) {
     return (
@@ -85,8 +85,8 @@ export function RecognitionLogDetails() {
                 <DetailField label="Gate" value={gateName(log.gateId)} />
                 <DetailField label="AI Provider" value={log.provider} />
                 <DetailField label="Model" value={`${log.modelId} / v${log.modelVersion}`} />
-                <DetailField label="Plate Number" value="Not available (model does not support LPR)" />
-                <DetailField label="Vehicle Color" value="Not available (model does not support color)" />
+                <DetailField label="Plate Number" value="Not available" />
+                <DetailField label="Vehicle Color" value="Not available" />
                 <DetailField label="Reason / Remarks" value={log.reason} className="sm:col-span-2" />
               </DetailGrid>
             </DetailSection>
