@@ -2,7 +2,8 @@ import { getSetting } from '../../db/database.ts';
 import { env } from '../../config/env.ts';
 import { getInferenceProvider } from '../inference/index.ts';
 import type { DetectionBox } from '../inference/types.ts';
-import { recognizePlateFromImage, type PlateOcrResult } from '../inference/RoboflowWorkflowOcrService.ts';
+import { recognizePlateFromImage } from '../inference/RoboflowWorkflowOcrService.ts';
+import { recognizePlatesWithPaddleOcr } from '../ocr/PaddleOcrService.ts';
 
 type DetectionSettings = {
   confidenceThreshold: number;
@@ -41,6 +42,15 @@ export type PlateResult = {
   plateNumber: string | null;
   confidence: number | null;
   boxes: Array<{ x: number; y: number; width: number; height: number; confidence: number; label: string }>;
+  engine?: string;
+  recognizedPlates?: Array<{
+    plateNumber: string | null;
+    confidence: number | null;
+    texts: string[];
+    scores: number[];
+    box: { x: number; y: number; width: number; height: number; confidence: number; label: string } | null;
+    error?: string;
+  }>;
   error?: string;
 };
 
@@ -61,6 +71,11 @@ export type AnalyzeDetectionResult = {
   // Compatibility for existing UI consumers during testing mode.
   event: DetectionEventRecord & { plate?: PlateResult };
 };
+
+// OCR provider switch:
+// true  = local PaddleOCR (crops plate boxes and reads text locally via Python)
+// false = Roboflow workflow OCR (uses plate_numbers returned by the Roboflow workflow)
+const USE_LOCAL_PADDLE_OCR: boolean = false;
 
 const MAX_SESSION_EVENTS = 200;
 const sessionEvents: DetectionEventRecord[] = [];
@@ -126,24 +141,90 @@ export async function detectFromImage(input: {
     ? `${primary.classLabel} detected (${Math.round(primary.confidence * 100)}%).`
     : 'No vehicle detected above confidence threshold.';
 
-  // Best-effort OCR: never fail vehicle detection because OCR failed.
+  // Best-effort plate recognition: Roboflow detects plates, then OCR reads them.
+  // Switch is controlled by USE_LOCAL_PADDLE_OCR above (local PaddleOCR code is kept).
+  // Never fail vehicle detection because plate detection or OCR failed.
   let plate: PlateResult;
   try {
-    const ocr = await recognizePlateFromImage({ imageBase64: input.imageBase64, mimeType: input.mimeType });
+    const workflow = await recognizePlateFromImage({ imageBase64: input.imageBase64, mimeType: input.mimeType });
     plate = {
-      status: ocr.status,
-      plateNumber: ocr.plateNumber,
-      confidence: ocr.confidence,
-      boxes: ocr.boxes,
-      ...(ocr.error ? { error: ocr.error } : {}),
+      status: 'No Plate Found',
+      plateNumber: null,
+      confidence: null,
+      boxes: workflow.boxes,
+      engine: USE_LOCAL_PADDLE_OCR ? 'paddleocr' : 'roboflow',
     };
+
+    if (workflow.boxes.length > 0) {
+      if (USE_LOCAL_PADDLE_OCR) {
+        // Local PaddleOCR path (kept for switching back on).
+        const paddle = await recognizePlatesWithPaddleOcr({
+          imageBase64: input.imageBase64,
+          mimeType: input.mimeType,
+          boxes: workflow.boxes,
+        });
+        plate.recognizedPlates = paddle.recognitions.map(recognition => ({
+          plateNumber: recognition.plateNumber,
+          confidence: recognition.confidence,
+          texts: recognition.texts,
+          scores: recognition.scores,
+          box: recognition.box ? {
+            x: recognition.box.x,
+            y: recognition.box.y,
+            width: recognition.box.width,
+            height: recognition.box.height,
+            confidence: recognition.box.confidence ?? 0,
+            label: recognition.box.label || 'License_Plate',
+          } : null,
+          ...(recognition.error ? { error: recognition.error } : {}),
+        }));
+
+        if (paddle.best?.plateNumber) {
+          plate.status = 'Text Recognized';
+          plate.plateNumber = paddle.best.plateNumber;
+          plate.confidence = paddle.best.confidence;
+        } else if (paddle.recognitions.every(recognition => !recognition.success)) {
+          plate.status = 'Recognition Failed';
+          plate.error = Array.from(new Set(paddle.errors)).join('; ').slice(0, 500) || 'PaddleOCR failed for all detected plates';
+        } else {
+          plate.status = 'Plate Detected';
+        }
+      } else {
+        // Roboflow workflow OCR path (no local PaddleOCR process).
+        plate.status = workflow.status;
+        plate.plateNumber = workflow.plateNumber;
+        plate.confidence = workflow.confidence;
+        if (workflow.rawTextValues.length > 0) {
+          plate.recognizedPlates = workflow.rawTextValues.map((text, index) => ({
+            plateNumber: text && !/^unreadable$/i.test(text) ? text : null,
+            confidence: workflow.boxes[index]?.confidence ?? null,
+            texts: text ? [text] : [],
+            scores: [],
+            box: workflow.boxes[index] ? {
+              x: workflow.boxes[index].x,
+              y: workflow.boxes[index].y,
+              width: workflow.boxes[index].width,
+              height: workflow.boxes[index].height,
+              confidence: workflow.boxes[index].confidence,
+              label: workflow.boxes[index].label,
+            } : null,
+          }));
+        }
+      }
+    } else if (!USE_LOCAL_PADDLE_OCR) {
+      // No plate boxes from workflow; keep workflow status/details.
+      plate.status = workflow.status;
+      plate.plateNumber = workflow.plateNumber;
+      plate.confidence = workflow.confidence;
+    }
   } catch (e: any) {
     plate = {
       status: 'Recognition Failed',
       plateNumber: null,
       confidence: null,
       boxes: [],
-      error: e?.message || 'OCR workflow failed',
+      engine: USE_LOCAL_PADDLE_OCR ? 'paddleocr' : 'roboflow',
+      error: e?.message || 'Plate recognition failed',
     };
   }
 
