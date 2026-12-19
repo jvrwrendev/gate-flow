@@ -120,7 +120,16 @@ export async function detectFromImage(input: {
     : settings.confidenceThreshold;
 
   const provider = getInferenceProvider();
-  const result = await provider.detectImage({ imageBase64: input.imageBase64, mimeType: input.mimeType });
+  // Run vehicle detection and plate workflow in parallel to reduce total latency.
+  const [vehicleSettled, workflowSettled] = await Promise.allSettled([
+    provider.detectImage({ imageBase64: input.imageBase64, mimeType: input.mimeType }),
+    recognizePlateFromImage({ imageBase64: input.imageBase64, mimeType: input.mimeType }),
+  ]);
+
+  if (vehicleSettled.status === 'rejected') {
+    throw vehicleSettled.reason instanceof Error ? vehicleSettled.reason : new Error(String(vehicleSettled.reason || 'Vehicle detection failed'));
+  }
+  const result = vehicleSettled.value;
 
   const filtered = result.boxes
     .map((b) => ({
@@ -146,7 +155,10 @@ export async function detectFromImage(input: {
   // Never fail vehicle detection because plate detection or OCR failed.
   let plate: PlateResult;
   try {
-    const workflow = await recognizePlateFromImage({ imageBase64: input.imageBase64, mimeType: input.mimeType });
+    if (workflowSettled.status === 'rejected') {
+      throw workflowSettled.reason instanceof Error ? workflowSettled.reason : new Error(String(workflowSettled.reason || 'Plate recognition failed'));
+    }
+    const workflow = workflowSettled.value;
     plate = {
       status: 'No Plate Found',
       plateNumber: null,

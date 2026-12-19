@@ -46,7 +46,7 @@ export function LiveMonitor() {
   const [frameKeys, setFrameKeys] = useState<Record<string, number>>({})
   const [frameErrors, setFrameErrors] = useState<Record<string, string | null>>({})
   const [fullscreenId, setFullscreenId] = useState<string | null>(null)
-  const [intervalMs, setIntervalMs] = useState(3000)
+  const [intervalMs, setIntervalMs] = useState(1000)
   const [usbDevices, setUsbDevices] = useState<MediaDeviceInfo[]>([])
   const [usbDeviceIds, setUsbDeviceIds] = useState<Record<string, string>>(() => {
     try { return JSON.parse(localStorage.getItem('gateguard.usb.deviceIds') || '{}') } catch { return {} }
@@ -62,15 +62,18 @@ export function LiveMonitor() {
   const [uploadResult, setUploadResult] = useState<DetectionEvent | null>(null)
   const [uploadImgTick, setUploadImgTick] = useState(0)
   const [ocrStatusByCamera, setOcrStatusByCamera] = useState<Record<string, string>>({})
+  const [analyzedFrameSizeByCamera, setAnalyzedFrameSizeByCamera] = useState<Record<string, { width: number; height: number }>>({})
   const uploadInputRef = useRef<HTMLInputElement | null>(null)
   const uploadImgRef = useRef<HTMLImageElement | null>(null)
   const uploadContainerRef = useRef<HTMLDivElement | null>(null)
   const containerRefs = useRef<Record<string, HTMLDivElement | null>>({})
   const videoRefs = useRef<Record<string, HTMLVideoElement | null>>({})
+  const imageRefs = useRef<Record<string, HTMLImageElement | null>>({})
   const canvasRefs = useRef<Record<string, HTMLCanvasElement | null>>({})
   const streamRefs = useRef<Record<string, MediaStream>>({})
   const detectTimers = useRef<Record<string, number>>({})
   const analyzing = useRef<Record<string, boolean>>({})
+  const detectingRef = useRef<Record<string, boolean>>({})
   const mounted = useRef(true)
 
   const cameras = useMemo<MonitorCamera[]>(() => {
@@ -224,7 +227,8 @@ export function LiveMonitor() {
     s.getVideoTracks().forEach(track => {
       track.addEventListener('ended', () => {
         if (!mounted.current) return
-        if (detectTimers.current[cameraId]) { window.clearInterval(detectTimers.current[cameraId]); delete detectTimers.current[cameraId] }
+        detectingRef.current[cameraId] = false
+        if (detectTimers.current[cameraId]) { window.clearTimeout(detectTimers.current[cameraId]); delete detectTimers.current[cameraId] }
         setDetecting(p => ({ ...p, [cameraId]: false }))
         setUsbStreams(prev => { const n = { ...prev }; delete n[cameraId]; return n })
         delete streamRefs.current[cameraId]
@@ -241,69 +245,100 @@ export function LiveMonitor() {
     }).catch(() => {})
   }, [])
 
+  const scheduleNextDetection = (cameraId: string, delayMs?: number) => {
+    if (!detectingRef.current[cameraId] || !mounted.current) return
+    if (detectTimers.current[cameraId]) window.clearTimeout(detectTimers.current[cameraId])
+    const gap = Math.max(250, delayMs ?? intervalMs)
+    detectTimers.current[cameraId] = window.setTimeout(() => {
+      void analyzeUsbFrame(cameraId)
+    }, gap)
+  }
+
   const analyzeUsbFrame = async (cameraId: string) => {
     if (analyzing.current[cameraId]) return
     const video = videoRefs.current[cameraId]
     const canvas = canvasRefs.current[cameraId]
-    if (!video || !canvas || video.readyState < 2) return
+    if (!video || !canvas || video.readyState < 2) {
+      // Camera not ready yet; retry shortly while detection is active.
+      scheduleNextDetection(cameraId, 400)
+      return
+    }
     analyzing.current[cameraId] = true
     setFrameLoading(p => ({ ...p, [cameraId]: true }))
     setOcrStatusByCamera(p => ({ ...p, [cameraId]: 'Processing' }))
     try {
-      const w = video.videoWidth || 1280
-      const h = video.videoHeight || 720
+      const sourceW = video.videoWidth || 1280
+      const sourceH = video.videoHeight || 720
+      const maxW = 960
+      const scale = sourceW > maxW ? maxW / sourceW : 1
+      const w = Math.max(1, Math.round(sourceW * scale))
+      const h = Math.max(1, Math.round(sourceH * scale))
       canvas.width = w; canvas.height = h
       const ctx = canvas.getContext('2d')
       if (!ctx) throw new Error('Canvas unavailable')
       ctx.drawImage(video, 0, 0, w, h)
-      const dataUrl = canvas.toDataURL('image/jpeg', 0.85)
+      const dataUrl = canvas.toDataURL('image/jpeg', 0.75)
       const imageBase64 = dataUrl.split(',')[1] || ''
       if (!imageBase64) throw new Error('Failed to capture frame')
       const cam = cameras.find(c => c.id === cameraId)
+      // Store the exact frame size sent for detection so overlay mapping uses the same coordinate space.
+      setAnalyzedFrameSizeByCamera(p => ({ ...p, [cameraId]: { width: w, height: h } }))
       const res = await detectionApi.analyze({ cameraId, gateId: cam?.gateId, imageBase64, mimeType: 'image/jpeg', source: 'camera', confidenceThreshold })
+      if (!mounted.current) return
       setUsbErrors(p => ({ ...p, [cameraId]: null }))
       const ocrStatus = res.plate?.status || res.event?.plate?.status || 'No Plate Found'
       setOcrStatusByCamera(p => ({ ...p, [cameraId]: ocrStatus }))
+      if (res.event) {
+        const nextEvent = res.event as DetectionEvent
+        setDetections(prev => [nextEvent, ...prev.filter(e => e.id !== nextEvent.id)].slice(0, 50))
+      }
       const primary = res.event?.primaryClass || res.detections?.[0]?.class
       if (!primary) toast('No vehicle detected', 'info', res.event?.reason || 'No vehicle detected above confidence threshold.')
-      await refresh()
+      // Refresh in background so history stays in sync without delaying the next frame.
+      void refresh()
     } catch (e: any) {
       const msg = e?.message || 'Failed to analyze frame'
-      setUsbErrors(p => ({ ...p, [cameraId]: msg }))
-      setOcrStatusByCamera(p => ({ ...p, [cameraId]: 'Recognition Failed' }))
+      if (mounted.current) {
+        setUsbErrors(p => ({ ...p, [cameraId]: msg }))
+        setOcrStatusByCamera(p => ({ ...p, [cameraId]: 'Recognition Failed' }))
+      }
       toast('Detection failed', 'error', msg)
     } finally {
       analyzing.current[cameraId] = false
       if (mounted.current) setFrameLoading(p => ({ ...p, [cameraId]: false }))
+      // Adaptive realtime loop: run next frame shortly after completion.
+      scheduleNextDetection(cameraId)
     }
   }
 
   const startDetection = async (cameraId: string) => {
     const stream = await startUsbStream(cameraId)
     if (!stream) return
+    detectingRef.current[cameraId] = true
     setDetecting(p => ({ ...p, [cameraId]: true }))
-    if (detectTimers.current[cameraId]) window.clearInterval(detectTimers.current[cameraId])
-    detectTimers.current[cameraId] = window.setInterval(() => { void analyzeUsbFrame(cameraId) }, Math.max(1000, intervalMs))
+    if (detectTimers.current[cameraId]) window.clearTimeout(detectTimers.current[cameraId])
     void analyzeUsbFrame(cameraId)
     setActiveCameraId(cameraId)
   }
 
   const stopDetection = (cameraId: string) => {
-    if (detectTimers.current[cameraId]) { window.clearInterval(detectTimers.current[cameraId]); delete detectTimers.current[cameraId] }
+    detectingRef.current[cameraId] = false
+    if (detectTimers.current[cameraId]) { window.clearTimeout(detectTimers.current[cameraId]); delete detectTimers.current[cameraId] }
     setDetecting(p => ({ ...p, [cameraId]: false }))
   }
 
   // Apply interval changes to detectors that are already running.
   useEffect(() => {
     for (const [cameraId, running] of Object.entries(detecting)) {
-      if (!running) continue
-      if (detectTimers.current[cameraId]) window.clearInterval(detectTimers.current[cameraId])
-      detectTimers.current[cameraId] = window.setInterval(() => { void analyzeUsbFrame(cameraId) }, Math.max(1000, intervalMs))
+      if (!running || !detectingRef.current[cameraId]) continue
+      // Next loop iteration will pick up the new interval; restart if idle.
+      if (!analyzing.current[cameraId]) scheduleNextDetection(cameraId, Math.max(250, intervalMs))
     }
   }, [intervalMs])
 
   useEffect(() => () => {
-    for (const t of Object.values(detectTimers.current)) window.clearInterval(t)
+    for (const id of Object.keys(detectingRef.current)) detectingRef.current[id] = false
+    for (const t of Object.values(detectTimers.current)) window.clearTimeout(t)
     for (const s of Object.values(streamRefs.current)) s.getTracks().forEach(tr => tr.stop())
   }, [])
 
@@ -478,9 +513,9 @@ export function LiveMonitor() {
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img ref={uploadImgRef} src={uploadPreview.url} alt={uploadPreview.name} className="h-full w-full object-contain bg-slate-950" onLoad={() => setUploadImgTick(t => t + 1)} />
                 {(uploadResult?.boxes?.length || uploadResult?.plate?.boxes?.length) ? (
-                  <div className="pointer-events-none absolute inset-0 z-10" data-tick={uploadImgTick}>
-                    {(uploadResult?.boxes || []).map((b, i) => <ImageBoxOverlay key={`v-${i}`} box={b} img={uploadImgRef.current} container={uploadContainerRef.current} />)}
-                    {(uploadResult?.plate?.boxes || []).map((b, i) => <ImageBoxOverlay key={`p-${i}`} box={{ classLabel: b.label || 'Plate', confidence: b.confidence || 0, x: b.x, y: b.y, width: b.width, height: b.height }} img={uploadImgRef.current} container={uploadContainerRef.current} color="emerald" />)}
+                  <div className="pointer-events-none absolute inset-0 z-10">
+                    {(uploadResult?.boxes || []).map((b, i) => <DetectionBoxOverlay key={`v-${i}`} box={b} img={uploadImgRef.current} container={uploadContainerRef.current} tick={uploadImgTick} />)}
+                    {(uploadResult?.plate?.boxes || []).map((b, i) => <DetectionBoxOverlay key={`p-${i}`} box={{ classLabel: b.label || 'Plate', confidence: b.confidence || 0, x: b.x, y: b.y, width: b.width, height: b.height }} img={uploadImgRef.current} container={uploadContainerRef.current} tick={uploadImgTick} color="sky" />)}
                   </div>
                 ) : null}
               </div>
@@ -602,7 +637,7 @@ export function LiveMonitor() {
                     ) : hasSource ? (
                       <>
                         {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img src={frameSrc} alt={cam.name} className="h-full w-full object-contain bg-slate-950"
+                        <img ref={el => { imageRefs.current[cam.id] = el }} src={frameSrc} alt={cam.name} className="h-full w-full object-contain bg-slate-950"
                           onError={() => setFrameErrors(p => ({ ...p, [cam.id]: 'Unable to load camera snapshot. Check source URL and backend.' }))}
                           onLoad={() => setFrameErrors(p => ({ ...p, [cam.id]: null }))} />
                       </>
@@ -634,8 +669,27 @@ export function LiveMonitor() {
                     {/* Real detection overlay for USB and network cameras */}
                     {(detection?.boxes?.length || detection?.plate?.boxes?.length) ? (
                       <div className="pointer-events-none absolute inset-0 z-10">
-                        {(detection?.boxes || []).map((b, i) => <BoxOverlay key={`v-${i}`} box={b} video={videoRefs.current[cam.id]} container={containerRefs.current[cam.id]} />)}
-                        {(detection?.plate?.boxes || []).map((b, i) => <BoxOverlay key={`p-${i}`} box={{ classLabel: b.label || 'Plate', confidence: b.confidence || 0, x: b.x, y: b.y, width: b.width, height: b.height }} video={videoRefs.current[cam.id]} container={containerRefs.current[cam.id]} color="sky" />)}
+                        {(detection?.boxes || []).map((b, i) => (
+                          <DetectionBoxOverlay
+                            key={`v-${i}`}
+                            box={b}
+                            container={containerRefs.current[cam.id]}
+                            media={cam.sourceType === 'usb-browser' ? videoRefs.current[cam.id] : null}
+                            img={cam.sourceType !== 'usb-browser' ? imageRefs.current[cam.id] : null}
+                            sourceSize={cam.sourceType === 'usb-browser' ? analyzedFrameSizeByCamera[cam.id] : undefined}
+                          />
+                        ))}
+                        {(detection?.plate?.boxes || []).map((b, i) => (
+                          <DetectionBoxOverlay
+                            key={`p-${i}`}
+                            box={{ classLabel: b.label || 'Plate', confidence: b.confidence || 0, x: b.x, y: b.y, width: b.width, height: b.height }}
+                            container={containerRefs.current[cam.id]}
+                            media={cam.sourceType === 'usb-browser' ? videoRefs.current[cam.id] : null}
+                            img={cam.sourceType !== 'usb-browser' ? imageRefs.current[cam.id] : null}
+                            sourceSize={cam.sourceType === 'usb-browser' ? analyzedFrameSizeByCamera[cam.id] : undefined}
+                            color="sky"
+                          />
+                        ))}
                       </div>
                     ) : null}
 
@@ -709,54 +763,142 @@ export function LiveMonitor() {
   )
 }
 
-function BoxOverlay({ box, video, container, color = 'emerald' }: { box: DetectionBox; video: HTMLVideoElement | null; container: HTMLDivElement | null; color?: 'emerald' | 'sky' }) {
+type OverlayRect = { left: number; top: number; width: number; height: number }
+type SourceSize = { width: number; height: number }
+
+// Maps a detection box from source-image coordinates into the rendered media box.
+// Supports object-contain letterboxing so overlays align with the visible video/image.
+function mapBoxToRenderedRect(args: {
+  box: { x: number; y: number; width: number; height: number }
+  sourceWidth: number
+  sourceHeight: number
+  containerWidth: number
+  containerHeight: number
+  objectFit?: 'contain' | 'cover'
+}): OverlayRect | null {
+  const { box, sourceWidth, sourceHeight, containerWidth, containerHeight, objectFit = 'contain' } = args
   if (box.width <= 0 || box.height <= 0) return null
-  const nw = video?.videoWidth || 0
-  const nh = video?.videoHeight || 0
-  if (!nw || !nh || !container) return null
-  // Media uses object-contain; map frame coordinates into the letterboxed display area.
-  const cw = container.clientWidth
-  const ch = container.clientHeight
-  if (!cw || !ch) return null
-  const scale = Math.min(cw / nw, ch / nh)
-  const dw = nw * scale
-  const dh = nh * scale
-  const ox = (cw - dw) / 2
-  const oy = (ch - dh) / 2
-  const left = ox + (box.x / nw) * dw
-  const top = oy + (box.y / nh) * dh
-  const width = (box.width / nw) * dw
-  const height = (box.height / nh) * dh
-  const border = color === 'sky' ? 'border-sky-400/90' : 'border-emerald-400/90'
-  const text = color === 'sky' ? 'text-sky-200' : 'text-emerald-200'
-  return (
-    <div className={cn('absolute rounded-sm border-2', border)} style={{ left: `${left}px`, top: `${top}px`, width: `${width}px`, height: `${height}px` }}>
-      <span className={cn('absolute -top-6 left-0 whitespace-nowrap rounded bg-black/70 px-2 py-0.5 text-[10px] font-semibold', text)}>{box.classLabel} {Math.round(box.confidence * 100)}%</span>
-    </div>
-  )
+  if (sourceWidth <= 0 || sourceHeight <= 0 || containerWidth <= 0 || containerHeight <= 0) return null
+
+  const scale = objectFit === 'cover'
+    ? Math.max(containerWidth / sourceWidth, containerHeight / sourceHeight)
+    : Math.min(containerWidth / sourceWidth, containerHeight / sourceHeight)
+
+  const displayWidth = sourceWidth * scale
+  const displayHeight = sourceHeight * scale
+  const offsetX = (containerWidth - displayWidth) / 2
+  const offsetY = (containerHeight - displayHeight) / 2
+
+  return {
+    left: offsetX + (box.x / sourceWidth) * displayWidth,
+    top: offsetY + (box.y / sourceHeight) * displayHeight,
+    width: (box.width / sourceWidth) * displayWidth,
+    height: (box.height / sourceHeight) * displayHeight,
+  }
 }
 
-function ImageBoxOverlay({ box, img, container, color = 'emerald' }: { box: DetectionBox; img: HTMLImageElement | null; container: HTMLDivElement | null; color?: 'emerald' | 'sky' }) {
-  if (box.width <= 0 || box.height <= 0) return null
-  const nw = img?.naturalWidth || 0
-  const nh = img?.naturalHeight || 0
-  if (!nw || !nh || !container) return null
-  const cw = container.clientWidth
-  const ch = container.clientHeight
-  if (!cw || !ch) return null
-  const scale = Math.min(cw / nw, ch / nh)
-  const dw = nw * scale
-  const dh = nh * scale
-  const ox = (cw - dw) / 2
-  const oy = (ch - dh) / 2
-  const left = ox + (box.x / nw) * dw
-  const top = oy + (box.y / nh) * dh
-  const width = (box.width / nw) * dw
-  const height = (box.height / nh) * dh
+function useElementRect(element: HTMLElement | null) {
+  const [rect, setRect] = useState({ width: 0, height: 0 })
+
+  useEffect(() => {
+    if (!element) {
+      setRect({ width: 0, height: 0 })
+      return
+    }
+
+    const update = () => {
+      const next = { width: element.clientWidth, height: element.clientHeight }
+      setRect(prev => (prev.width === next.width && prev.height === next.height ? prev : next))
+    }
+
+    update()
+    const observer = new ResizeObserver(() => update())
+    observer.observe(element)
+    window.addEventListener('resize', update)
+    return () => {
+      observer.disconnect()
+      window.removeEventListener('resize', update)
+    }
+  }, [element])
+
+  return rect
+}
+
+function DetectionBoxOverlay({
+  box,
+  container,
+  media,
+  img,
+  sourceSize,
+  color = 'emerald',
+  tick,
+}: {
+  box: DetectionBox
+  container: HTMLDivElement | null
+  media?: HTMLVideoElement | null
+  img?: HTMLImageElement | null
+  sourceSize?: SourceSize
+  color?: 'emerald' | 'sky'
+  tick?: number
+}) {
+  const containerRect = useElementRect(container)
+  const [mediaSize, setMediaSize] = useState<SourceSize>({ width: 0, height: 0 })
+
+  useEffect(() => {
+    const video = media ?? null
+    const image = img ?? null
+
+    const read = () => {
+      if (video) {
+        setMediaSize({ width: video.videoWidth || 0, height: video.videoHeight || 0 })
+        return
+      }
+      if (image) {
+        setMediaSize({ width: image.naturalWidth || 0, height: image.naturalHeight || 0 })
+        return
+      }
+      setMediaSize({ width: 0, height: 0 })
+    }
+
+    read()
+    video?.addEventListener('loadedmetadata', read)
+    video?.addEventListener('resize', read)
+    image?.addEventListener('load', read)
+    return () => {
+      video?.removeEventListener('loadedmetadata', read)
+      video?.removeEventListener('resize', read)
+      image?.removeEventListener('load', read)
+    }
+  }, [media, img, tick])
+
+  // Prefer the exact analyzed frame size (USB downscaled capture) to avoid source-space mismatch.
+  const resolvedSource = sourceSize?.width && sourceSize?.height ? sourceSize : mediaSize
+  const rect = mapBoxToRenderedRect({
+    box,
+    sourceWidth: resolvedSource.width,
+    sourceHeight: resolvedSource.height,
+    containerWidth: containerRect.width,
+    containerHeight: containerRect.height,
+    objectFit: 'contain',
+  })
+
+  if (!rect) return null
+
+  // Quick debug for alignment checks. Remove after verification if noisy.
+  if (typeof window !== 'undefined' && (window as any).__GATEGUARD_DEBUG_BOXES__) {
+    console.debug('[GateGuard bbox]', {
+      label: box.classLabel,
+      raw: { x: box.x, y: box.y, width: box.width, height: box.height },
+      source: resolvedSource,
+      container: containerRect,
+      rendered: rect,
+    })
+  }
+
   const border = color === 'sky' ? 'border-sky-400/90' : 'border-emerald-400/90'
   const text = color === 'sky' ? 'text-sky-200' : 'text-emerald-200'
   return (
-    <div className={cn('absolute rounded-sm border-2', border)} style={{ left: `${left}px`, top: `${top}px`, width: `${width}px`, height: `${height}px` }}>
+    <div className={cn('absolute rounded-sm border-2', border)} style={{ left: `${rect.left}px`, top: `${rect.top}px`, width: `${rect.width}px`, height: `${rect.height}px` }}>
       <span className={cn('absolute -top-6 left-0 whitespace-nowrap rounded bg-black/70 px-2 py-0.5 text-[10px] font-semibold', text)}>{box.classLabel} {Math.round(box.confidence * 100)}%</span>
     </div>
   )
