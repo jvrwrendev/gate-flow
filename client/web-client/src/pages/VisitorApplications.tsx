@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { CheckCircle2, Clock3, Eye, Search, XCircle } from 'lucide-react'
+import { CheckCircle2, Clock3, Eye, MoreVertical, Search, XCircle } from 'lucide-react'
 import { useApp } from '@/context/AppContext'
 import { useToast } from '@/components/ui/Toast'
 import { usePermissions } from '@/hooks/usePermissions'
@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/Button'
 import { Card, CardContent } from '@/components/ui/Card'
 import { DataTable } from '@/components/shared/DataTable'
 import { Dialog, DialogContent, DialogFooter } from '@/components/ui/Dialog'
+import { Dropdown, DropdownItem, DropdownSeparator } from '@/components/ui/Dropdown'
 import { Field, Input, Select, Textarea } from '@/components/ui/Field'
 import { PageHeader } from '@/components/shared/PageHeader'
 import type { VisitorApplication, VisitorApplicationStatus } from '@/types'
@@ -160,15 +161,42 @@ export function VisitorApplications() {
         { key: 'purpose', header: 'Purpose', render: a => <span className="line-clamp-2 max-w-[220px] text-sm">{a.purpose}</span>, value: a => a.purpose },
         { key: 'schedule', header: 'Visit Schedule', render: a => <div className="text-xs text-slate-600"><div>{new Date(a.visitStart).toLocaleString('en-PH', { timeZone: 'Asia/Manila', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</div><div className="text-slate-400">to {new Date(a.visitEnd).toLocaleString('en-PH', { timeZone: 'Asia/Manila', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</div></div>, value: a => a.visitStart },
         { key: 'status', header: 'Status', render: a => <Badge value={a.status} /> },
-        { key: 'actions', header: 'Actions', sortable: false, render: a => <div className="flex gap-1" onClick={e => e.stopPropagation()}>
-          {canReview && a.status === 'Pending' && <Button size="sm" variant="outline" onClick={() => setConfirm({ id: a.id, action: 'review' })}><Clock3 className="h-3.5 w-3.5" />Review</Button>}
-          {(canApprove || canReject) && (a.status === 'Pending' || a.status === 'Under Review') && <>
-            {canApprove && <Button size="sm" variant="success" onClick={() => setConfirm({ id: a.id, action: 'approve' })}><CheckCircle2 className="h-3.5 w-3.5" />Approve</Button>}
-            {canReject && <Button size="sm" variant="destructive" onClick={() => setConfirm({ id: a.id, action: 'reject' })}><XCircle className="h-3.5 w-3.5" />Reject</Button>}
-          </>}
-          {canManage && a.status === 'Approved' && <Button size="sm" variant="outline" onClick={() => setConfirm({ id: a.id, action: 'complete' })}>Complete</Button>}
-          <Button size="icon" variant="ghost" onClick={() => navigate(`/visitor-applications/${a.id}`)}><Eye className="h-4 w-4" /></Button>
-        </div> },
+        { key: 'actions', header: 'Actions', sortable: false, render: a => {
+          const isReviewable = a.status === 'Pending' || a.status === 'Under Review'
+          const showReviewAction = canReview && a.status === 'Pending'
+          const showCompleteAction = canManage && a.status === 'Approved'
+          const hasSecondaryAction = showReviewAction || showCompleteAction
+          return <div className="flex items-center gap-1" onClick={e => e.stopPropagation()}>
+            <Button
+              size="sm"
+              variant="success"
+              disabled={!canApprove || !isReviewable}
+              onClick={() => setConfirm({ id: a.id, action: 'approve' })}
+            >
+              <CheckCircle2 className="h-3.5 w-3.5" />Approve
+            </Button>
+            <Button
+              size="sm"
+              variant="destructive"
+              disabled={!canReject || !isReviewable}
+              onClick={() => setConfirm({ id: a.id, action: 'reject' })}
+            >
+              <XCircle className="h-3.5 w-3.5" />Reject
+            </Button>
+            <Dropdown
+              trigger={
+                <Button size="icon" variant="ghost" aria-label={`More actions for ${a.reference}`} title="More actions">
+                  <MoreVertical className="h-4 w-4" />
+                </Button>
+              }
+            >
+              {showReviewAction && <DropdownItem onSelect={() => setConfirm({ id: a.id, action: 'review' })}><Clock3 className="h-4 w-4" />Mark Under Review</DropdownItem>}
+              {showCompleteAction && <DropdownItem onSelect={() => setConfirm({ id: a.id, action: 'complete' })}><CheckCircle2 className="h-4 w-4" />Mark Completed</DropdownItem>}
+              {hasSecondaryAction && <DropdownSeparator />}
+              <DropdownItem onSelect={() => navigate(`/visitor-applications/${a.id}`)}><Eye className="h-4 w-4" />View Details</DropdownItem>
+            </Dropdown>
+          </div>
+        } },
       ]} />
     </CardContent></Card>
 

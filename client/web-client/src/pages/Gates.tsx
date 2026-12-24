@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Activity, DoorClosed, DoorOpen, Edit } from 'lucide-react'
+import { Activity, DoorClosed, DoorOpen, Edit, MoreVertical, Power, PowerOff } from 'lucide-react'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
@@ -10,6 +10,7 @@ import { Badge } from '@/components/ui/Badge'
 import { Button } from '@/components/ui/Button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card'
 import { Dialog, DialogContent, DialogFooter } from '@/components/ui/Dialog'
+import { Dropdown, DropdownItem, DropdownSeparator } from '@/components/ui/Dropdown'
 import { Field, Input, Select } from '@/components/ui/Field'
 import { PageHeader } from '@/components/shared/PageHeader'
 import { BarrierGateVisual, getBarrierDisplayStatus } from '@/components/shared/BarrierGateVisual'
@@ -82,7 +83,28 @@ function GateCard({
           <CardTitle className="text-base">{gate.name}</CardTitle>
           <p className="mt-0.5 text-xs text-slate-500">{gate.location}</p>
         </div>
-        <Badge value={gate.status} />
+        <div className="flex shrink-0 items-center gap-1">
+          <Badge value={gate.status} />
+          <Dropdown
+            trigger={
+              <Button size="icon" variant="ghost" aria-label={`More actions for ${gate.name}`} title="More actions">
+                <MoreVertical className="h-4 w-4" />
+              </Button>
+            }
+          >
+            <DropdownItem onSelect={() => navigate(`/gates/${gate.id}`)}>
+              <Activity className="h-4 w-4" />View Activity
+            </DropdownItem>
+            <DropdownSeparator />
+            <DropdownItem disabled={!canManage || isAnimating} onSelect={toggleOnline}>
+              {gate.status === 'Online' ? <PowerOff className="h-4 w-4" /> : <Power className="h-4 w-4" />}
+              {gate.status === 'Online' ? 'Disable Gate' : 'Enable Gate'}
+            </DropdownItem>
+            <DropdownItem disabled={!canManage} onSelect={() => onEdit(gate)}>
+              <Edit className="h-4 w-4" />Edit Gate
+            </DropdownItem>
+          </Dropdown>
+        </div>
       </CardHeader>
       <CardContent className="flex flex-1 flex-col gap-2.5 pt-0">
         <BarrierGateVisual
@@ -130,14 +152,6 @@ function GateCard({
               <p className="mt-0.5 text-sm font-medium text-slate-900">{value}</p>
             </div>
           ))}
-        </div>
-
-        <div className="mt-auto flex flex-wrap gap-2 border-t border-slate-100 pt-2.5">
-          <Button size="sm" variant="ghost" onClick={toggleOnline} disabled={!canManage || isAnimating}>
-            {gate.status === 'Online' ? 'Disable gate' : 'Enable gate'}
-          </Button>
-          <Button size="sm" variant="ghost" disabled={!canManage} onClick={() => onEdit(gate)}><Edit className="h-4 w-4" />Edit</Button>
-          <Button size="sm" variant="ghost" onClick={() => navigate(`/gates/${gate.id}`)}><Activity className="h-4 w-4" />Activity</Button>
         </div>
       </CardContent>
     </Card>

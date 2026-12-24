@@ -77,7 +77,20 @@ def main():
                 cropped = image.crop((left, top, right, bottom))
                 ext = os.path.splitext(image_path)[1].lower() or ".png"
                 crop_path = os.path.splitext(image_path)[0] + "_paddle_crop" + ext
-                cropped.save(crop_path)
+                # Light preprocessing for OCR readability (resize small crops, mild contrast/sharpness).
+                ocr_input = cropped
+                cw, ch = ocr_input.size
+                min_width = 320
+                if cw > 0 and cw < min_width:
+                    scale = min_width / float(cw)
+                    ocr_input = ocr_input.resize((max(1, int(cw * scale)), max(1, int(ch * scale))), Image.LANCZOS)
+                try:
+                    from PIL import ImageEnhance
+                    ocr_input = ImageEnhance.Contrast(ocr_input).enhance(1.15)
+                    ocr_input = ImageEnhance.Sharpness(ocr_input).enhance(1.1)
+                except Exception:
+                    pass
+                ocr_input.save(crop_path)
                 ocr_image_path = crop_path
                 crop_meta = {
                     "imageWidth": image_width,
@@ -88,6 +101,18 @@ def main():
                     "height": bottom - top,
                     "padding": padding,
                 }
+                # Return cropped image for dashboard display (small JPEG/PNG payload).
+                try:
+                    import base64
+                    from io import BytesIO
+                    buf = BytesIO()
+                    preview = ocr_input.copy()
+                    preview.thumbnail((640, 320))
+                    preview.save(buf, format="JPEG", quality=85)
+                    crop_meta["cropBase64"] = base64.b64encode(buf.getvalue()).decode("ascii")
+                    crop_meta["cropMimeType"] = "image/jpeg"
+                except Exception:
+                    pass
 
         ocr = PaddleOCR(
             use_doc_orientation_classify=False,

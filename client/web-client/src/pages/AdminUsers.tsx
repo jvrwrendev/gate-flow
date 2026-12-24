@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Edit, Eye, KeyRound, Plus, Search, Shield, ShieldOff, UserCog } from 'lucide-react'
+import { Edit, Eye, KeyRound, MoreVertical, Plus, Search, Shield, ShieldOff, UserCog } from 'lucide-react'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
@@ -14,6 +14,7 @@ import { Dialog, DialogContent, DialogFooter } from '@/components/ui/Dialog'
 import { Sheet, SheetContent, SheetFooter } from '@/components/ui/Sheet'
 import { Field, Input, Select } from '@/components/ui/Field'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
+import { Dropdown, DropdownItem, DropdownSeparator } from '@/components/ui/Dropdown'
 import { PageHeader } from '@/components/shared/PageHeader'
 import { ALL_ROLES, canAssignRole, canManageUser } from '@/auth/permissions'
 import { usePermissions } from '@/hooks/usePermissions'
@@ -252,13 +253,29 @@ export function AdminUsers() {
               { key: 'actions', header: 'Actions', sortable: false, render: user => {
                 const manageable = canManageUser(actorRole, user.role)
                 return (
-                  <div className="flex gap-1" onClick={e => e.stopPropagation()}>
-                    <Button size="icon" variant="ghost" onClick={() => navigate(`/system/admins/${user.id}`)} aria-label="View user"><Eye className="h-4 w-4" /></Button>
-                    <Button size="icon" variant="ghost" disabled={!manageable} onClick={() => openEdit(user)} aria-label="Edit user"><Edit className="h-4 w-4" /></Button>
-                    <Button size="icon" variant="ghost" disabled={!manageable || isLastActiveSuperAdmin(user)} onClick={() => toggleStatus(user)} aria-label="Toggle status">
-                      {user.status === 'Active' ? <ShieldOff className="h-4 w-4" /> : <Shield className="h-4 w-4" />}
+                  <div className="flex items-center gap-1" onClick={e => e.stopPropagation()}>
+                    <Button size="sm" variant="outline" disabled={!manageable} onClick={() => openEdit(user)}>
+                      <Edit className="h-3.5 w-3.5" />Edit
                     </Button>
-                    <Button size="icon" variant="ghost" disabled={!manageable} onClick={() => { setResetTarget(user); setResetPassword(''); setResetConfirm('') }} aria-label="Reset password"><KeyRound className="h-4 w-4" /></Button>
+                    <Dropdown
+                      trigger={
+                        <Button size="icon" variant="ghost" aria-label={`More actions for ${user.name}`} title="More actions">
+                          <MoreVertical className="h-4 w-4" />
+                        </Button>
+                      }
+                    >
+                      <DropdownItem onSelect={() => navigate(`/system/admins/${user.id}`)}>
+                        <Eye className="h-4 w-4" />View Details
+                      </DropdownItem>
+                      <DropdownSeparator />
+                      <DropdownItem disabled={!manageable || isLastActiveSuperAdmin(user)} onSelect={() => toggleStatus(user)}>
+                        {user.status === 'Active' ? <ShieldOff className="h-4 w-4" /> : <Shield className="h-4 w-4" />}
+                        {user.status === 'Active' ? 'Deactivate Account' : 'Activate Account'}
+                      </DropdownItem>
+                      <DropdownItem disabled={!manageable} onSelect={() => { setResetTarget(user); setResetPassword(''); setResetConfirm('') }}>
+                        <KeyRound className="h-4 w-4" />Reset Password
+                      </DropdownItem>
+                    </Dropdown>
                   </div>
                 )
               } },

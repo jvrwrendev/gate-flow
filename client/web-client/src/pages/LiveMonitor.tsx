@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Maximize2, Minimize2, RefreshCw, VideoOff, WifiOff, ScanSearch, AlertCircle, Play, Square, Cpu, Camera as CameraIcon, Upload, Trash2 } from 'lucide-react'
+import { Maximize2, Minimize2, MoreVertical, RefreshCw, VideoOff, WifiOff, ScanSearch, AlertCircle, Play, Square, Cpu, Camera as CameraIcon, Upload, Trash2 } from 'lucide-react'
 import { useApp } from '@/context/AppContext'
 import { useToast } from '@/components/ui/Toast'
 import { Badge } from '@/components/ui/Badge'
 import { Button } from '@/components/ui/Button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card'
+import { Dropdown, DropdownItem } from '@/components/ui/Dropdown'
 import { Select } from '@/components/ui/Field'
 import { PageHeader } from '@/components/shared/PageHeader'
 import { cn, formatTime } from '@/lib/utils'
@@ -531,7 +532,14 @@ export function LiveMonitor() {
                   {uploadBusy ? 'Processing...' : (uploadResult?.plate?.status || 'No Plate Found')}
                 </p>
                 <p className="mt-1 text-sm text-slate-700">Plate Number: <span className="font-mono font-semibold text-slate-900">{uploadResult?.plate?.plateNumber || '—'}</span></p>
-                <p className="mt-1 text-xs text-slate-500">OCR Confidence: {uploadResult?.plate?.confidence != null ? `${Math.round(uploadResult.plate.confidence * 100)}%` : '—'}</p>
+                <p className="mt-1 text-xs text-slate-500">Detection Confidence: {uploadResult?.plate?.detectionConfidence != null ? `${Math.round(uploadResult.plate.detectionConfidence * 100)}%` : (uploadResult?.plate?.boxes?.[0]?.confidence != null ? `${Math.round(uploadResult.plate.boxes[0].confidence * 100)}%` : '—')}</p>
+                <p className="mt-1 text-xs text-slate-500">OCR Confidence: {(uploadResult?.plate?.ocrConfidence ?? uploadResult?.plate?.confidence) != null ? `${Math.round(((uploadResult?.plate?.ocrConfidence ?? uploadResult?.plate?.confidence) as number) * 100)}%` : '—'}</p>
+                {uploadResult?.plate?.croppedImage && (
+                  <div className="mt-3">
+                    <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Cropped Plate</p>
+                    <img src={uploadResult.plate.croppedImage} alt="Cropped license plate" className="mt-2 h-20 w-auto rounded border border-slate-200 bg-white object-contain" />
+                  </div>
+                )}
                 {uploadResult?.plate?.error && <p className="mt-2 text-xs text-rose-700">{uploadResult.plate.error}</p>}
               </div>
               <div className="space-y-2">
@@ -584,20 +592,31 @@ export function LiveMonitor() {
                   </div>
                   <p className="mt-1 truncate text-sm text-slate-500">{cam.name} · {cam.location}</p>
                 </div>
-                <div className="flex flex-wrap items-center justify-end gap-2">
+                <div className="flex flex-wrap items-center justify-end gap-2" onClick={(e) => e.stopPropagation()}>
                   {isUsb ? (
                     detecting[cam.id] ? (
-                      <Button variant="destructive" size="sm" onClick={(e) => { e.stopPropagation(); stopDetection(cam.id) }}><Square className="h-4 w-4" />Stop Detection</Button>
+                      <Button variant="destructive" size="sm" onClick={() => stopDetection(cam.id)}><Square className="h-4 w-4" />Stop Detection</Button>
                     ) : (
-                      <Button size="sm" onClick={(e) => { e.stopPropagation(); void startDetection(cam.id) }}><Play className="h-4 w-4" />Start Detection</Button>
+                      <Button size="sm" onClick={() => void startDetection(cam.id)}><Play className="h-4 w-4" />Start Detection</Button>
                     )
                   ) : (
-                    <Button variant="outline" size="sm" onClick={(e) => { e.stopPropagation(); void runNetworkDetection(cam.id) }} disabled={busyId === cam.id}>
+                    <Button variant="outline" size="sm" onClick={() => void runNetworkDetection(cam.id)} disabled={busyId === cam.id}>
                       <ScanSearch className="h-4 w-4" />{busyId === cam.id ? 'Running...' : 'Detect'}
                     </Button>
                   )}
-                  <Button variant="outline" size="icon" onClick={(e) => { e.stopPropagation(); refreshFrame(cam.id) }} aria-label="Refresh feed"><RefreshCw className="h-4 w-4" /></Button>
-                  <Button variant="outline" size="icon" onClick={(e) => { e.stopPropagation(); void toggleFullscreen(cam.id) }} aria-label="Fullscreen">{fullscreenId === cam.id ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}</Button>
+                  <Dropdown
+                    trigger={
+                      <Button variant="outline" size="icon" aria-label={`More actions for ${cam.name}`} title="More actions">
+                        <MoreVertical className="h-4 w-4" />
+                      </Button>
+                    }
+                  >
+                    <DropdownItem onSelect={() => refreshFrame(cam.id)}><RefreshCw className="h-4 w-4" />Refresh Feed</DropdownItem>
+                    <DropdownItem onSelect={() => void toggleFullscreen(cam.id)}>
+                      {fullscreenId === cam.id ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
+                      {fullscreenId === cam.id ? 'Exit Fullscreen' : 'Fullscreen'}
+                    </DropdownItem>
+                  </Dropdown>
                 </div>
               </CardHeader>
               <CardContent className="p-2 sm:p-3">
@@ -749,8 +768,10 @@ export function LiveMonitor() {
               <div><p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Vehicle Type</p><p className="mt-1 font-medium text-slate-900">{activeDetection?.primaryClass || '—'}</p></div>
               <div><p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Vehicle Confidence</p><p className="mt-1 font-mono font-medium text-slate-900">{activeDetection?.confidence != null ? `${Math.round(activeDetection.confidence * 100)}%` : '—'}</p></div>
               <div><p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Plate Number</p><p className="mt-1 font-mono font-medium text-slate-900">{activeDetection?.plate?.plateNumber || '—'}</p></div>
-              <div><p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">OCR Confidence</p><p className="mt-1 font-mono font-medium text-slate-900">{activeDetection?.plate?.confidence != null ? `${Math.round(activeDetection.plate.confidence * 100)}%` : '—'}</p></div>
+              <div><p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Plate Detection Confidence</p><p className="mt-1 font-mono font-medium text-slate-900">{(activeDetection?.plate?.detectionConfidence ?? activeDetection?.plate?.boxes?.[0]?.confidence) != null ? `${Math.round((((activeDetection?.plate?.detectionConfidence ?? activeDetection?.plate?.boxes?.[0]?.confidence) as number)) * 100)}%` : '—'}</p></div>
+              <div><p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">OCR Confidence</p><p className="mt-1 font-mono font-medium text-slate-900">{(activeDetection?.plate?.ocrConfidence ?? activeDetection?.plate?.confidence) != null ? `${Math.round((((activeDetection?.plate?.ocrConfidence ?? activeDetection?.plate?.confidence) as number)) * 100)}%` : '—'}</p></div>
               <div><p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">OCR Status</p><p className="mt-1"><Badge variant={activeDetection?.plate?.status === 'Text Recognized' ? 'success' : activeDetection?.plate?.status === 'Recognition Failed' ? 'destructive' : 'secondary'}>{activeDetection?.plate?.status || (activeCamera ? ocrStatusByCamera[activeCamera.id] || 'No Plate Found' : 'No Plate Found')}</Badge></p></div>
+              {activeDetection?.plate?.croppedImage && <div className="col-span-2"><p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Cropped Plate</p><img src={activeDetection.plate.croppedImage} alt="Cropped license plate" className="mt-2 h-20 w-auto rounded border border-slate-200 bg-white object-contain" /></div>}
               <div><p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Timestamp</p><p className="mt-1 font-medium text-slate-900">{fmt(activeDetection?.timestamp)}</p></div>
               <div className="col-span-2"><p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Result</p><p className="mt-1 text-sm text-slate-700">{activeDetection?.reason || 'No real detection result selected.'}</p></div>
               {activeDetection?.plate?.error && <div className="col-span-2"><p className="text-[11px] font-semibold uppercase tracking-wide text-rose-600">OCR Error</p><p className="mt-1 text-sm text-rose-700">{activeDetection.plate.error}</p></div>}

@@ -1,4 +1,4 @@
-import { env, roboflowConfigIssues } from '../../config/env.ts';
+import { env, roboflowWorkflowConfigIssues } from '../../config/env.ts';
 
 export type PlateBox = { x: number; y: number; width: number; height: number; confidence: number; label: string };
 export type PlateOcrResult = {
@@ -50,11 +50,9 @@ export async function recognizePlateFromImage(input: { imageBase64: string; mime
     return { status: 'No Plate Found', plateNumber: null, confidence: null, boxes: [], rawTextValues: [], error: 'LPR workflow disabled' };
   }
 
-  const issues = roboflowConfigIssues();
+  const issues = roboflowWorkflowConfigIssues();
   const errorIssue = issues.find(i => i.severity === 'error');
-  if (errorIssue) throw new Error(`Invalid Roboflow configuration: ${errorIssue.message}`);
-  const keyIssue = issues.find(i => i.field === 'ROBOFLOW_API_KEY' && i.severity === 'warning');
-  if (keyIssue) throw new Error(keyIssue.message);
+  if (errorIssue) throw new Error(errorIssue.message);
 
   const endpoint = `${env.roboflowApiUrl}/${encodeURIComponent(env.roboflowWorkspace)}/workflows/${encodeURIComponent(env.roboflowWorkflowId)}`;
   const imageBase64 = input.imageBase64.replace(/^data:[^;]+;base64,/, '');

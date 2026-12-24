@@ -9,6 +9,8 @@ function num(name: string, fallback: number): number {
 
 const roboflowApiUrl = (process.env.ROBOFLOW_API_URL || process.env.ROBOFLOW_INFERENCE_URL || 'https://serverless.roboflow.com').replace(/\/$/, '');
 
+export type PlateDetectorProvider = 'yolo11' | 'roboflow_workflow';
+
 export const env = {
   port: num('PORT', 4000),
   databaseUrl: process.env.DATABASE_URL || './data/gateguard.db',
@@ -25,6 +27,10 @@ export const env = {
   roboflowWorkflowId: (process.env.ROBOFLOW_WORKFLOW_ID || 'new-workflow').trim(),
   roboflowLprEnabled: (process.env.ROBOFLOW_LPR_ENABLED || 'true').trim().toLowerCase() !== 'false',
   lprTimeoutMs: Math.max(2000, num('ROBOFLOW_LPR_TIMEOUT_MS', 30000)),
+  plateDetectorProvider: ((process.env.PLATE_DETECTOR_PROVIDER || 'roboflow_workflow').trim().toLowerCase() as PlateDetectorProvider),
+  yoloModelPath: (process.env.YOLO_MODEL_PATH || './best.pt').trim(),
+  yoloPython: (process.env.YOLO_PYTHON || process.env.PADDLEOCR_PYTHON || '/home/wren-montero-javier/venvs/gateguard-ocr/bin/python').trim(),
+  yoloTimeoutMs: Math.max(2000, num('YOLO_TIMEOUT_MS', 30000)),
   paddleOcrPython: (process.env.PADDLEOCR_PYTHON || '/home/wren-montero-javier/venvs/gateguard-ocr/bin/python').trim(),
   paddleOcrScript: (process.env.PADDLEOCR_SCRIPT || '').trim(),
   paddleOcrTimeoutMs: Math.max(2000, num('PADDLEOCR_TIMEOUT_MS', 30000)),
@@ -46,45 +52,9 @@ function isPlaceholderApiKey(key: string): boolean {
   return !value || value === 'your_roboflow_private_api_key' || value.startsWith('your_') || value.includes('placeholder') || value === 'changeme';
 }
 
-export function roboflowConfigIssues(): ConfigIssue[] {
+function roboflowBaseIssues(): ConfigIssue[] {
   const issues: ConfigIssue[] = [];
-  const modelId = env.roboflowModelId.trim();
-  const version = env.roboflowModelVersion.trim();
   const inferenceUrl = env.roboflowInferenceUrl.trim();
-
-  if (!modelId) {
-    issues.push({
-      field: 'ROBOFLOW_MODEL_ID',
-      severity: 'error',
-      message: 'ROBOFLOW_MODEL_ID is not configured. Set it to the model/project ID from Roboflow’s Hosted Inference API snippet.',
-    });
-  } else if (/^https?:\/\//i.test(modelId) || modelId.includes('://') || /roboflow\.com/i.test(modelId)) {
-    issues.push({
-      field: 'ROBOFLOW_MODEL_ID',
-      severity: 'error',
-      message: 'ROBOFLOW_MODEL_ID must be the model/project ID only, not a URL. Use the project slug from the Roboflow Hosted Inference API snippet (for example gateguard-ai), not a Universe URL or display name.',
-    });
-  } else if (modelId.includes('/') || modelId.includes('\\')) {
-    issues.push({
-      field: 'ROBOFLOW_MODEL_ID',
-      severity: 'error',
-      message: 'ROBOFLOW_MODEL_ID must not contain a workspace/project path. Set ROBOFLOW_WORKSPACE separately and use only the model/project ID from the Hosted Inference API snippet.',
-    });
-  } else if (/[\s?#]/.test(modelId)) {
-    issues.push({
-      field: 'ROBOFLOW_MODEL_ID',
-      severity: 'error',
-      message: 'ROBOFLOW_MODEL_ID contains invalid characters. Use only the model/project ID from Roboflow’s Hosted Inference API snippet.',
-    });
-  }
-
-  if (!/^\d+$/.test(version) || Number(version) <= 0) {
-    issues.push({
-      field: 'ROBOFLOW_MODEL_VERSION',
-      severity: 'error',
-      message: `ROBOFLOW_MODEL_VERSION must be a positive integer model version (for example 1). Current value: ${env.roboflowModelVersion || '(empty)'}`,
-    });
-  }
 
   let parsedInferenceUrl: URL | null = null;
   try {
@@ -128,43 +98,128 @@ export function roboflowConfigIssues(): ConfigIssue[] {
     });
   }
 
-  if (isPlaceholderApiKey(env.roboflowApiKey)) {
-    issues.push({
-      field: 'ROBOFLOW_API_KEY',
-      severity: 'warning',
-      message: 'ROBOFLOW_API_KEY is not configured or is still a placeholder. Add the real private key to api/.env; never put it in the web client env.',
-    });
-  }
-
-  if (env.roboflowLprEnabled) {
-    if (!env.roboflowWorkspace.trim()) {
-      issues.push({ field: 'ROBOFLOW_WORKSPACE', severity: 'error', message: 'ROBOFLOW_WORKSPACE is required when LPR workflow is enabled.' });
-    }
-    if (!env.roboflowWorkflowId.trim()) {
-      issues.push({ field: 'ROBOFLOW_WORKFLOW_ID', severity: 'error', message: 'ROBOFLOW_WORKFLOW_ID is required when LPR workflow is enabled.' });
-    } else if (/[\s/\\?#]/.test(env.roboflowWorkflowId) || /^https?:\/\//i.test(env.roboflowWorkflowId)) {
-      issues.push({ field: 'ROBOFLOW_WORKFLOW_ID', severity: 'error', message: 'ROBOFLOW_WORKFLOW_ID must be the workflow slug only (for example new-workflow), not a URL/path.' });
-    }
-  }
-
   return issues;
 }
 
-export function assertRoboflowStartupConfig(): void {
-  if (env.aiProvider !== 'roboflow') return;
-  const issues = roboflowConfigIssues();
-  const errors = issues.filter(i => i.severity === 'error');
-  const warnings = issues.filter(i => i.severity === 'warning');
+function roboflowApiKeyIssue(context: 'vehicle detection' | 'plate workflow OCR'): ConfigIssue | null {
+  if (!isPlaceholderApiKey(env.roboflowApiKey)) return null;
+  return {
+    field: 'ROBOFLOW_API_KEY',
+    severity: 'error',
+    message: `ROBOFLOW_API_KEY is required for ${context} (Roboflow provider is enabled). Add the real private key to api/.env, or switch that component to a local provider.`,
+  };
+}
 
-  if (warnings.length) {
-    console.warn('[gateguard-api] Roboflow configuration warning:');
-    for (const warning of warnings) console.warn(`  - ${warning.message}`);
+export function roboflowVehicleConfigIssues(): ConfigIssue[] {
+  const issues = roboflowBaseIssues();
+  const modelId = env.roboflowModelId.trim();
+  const version = env.roboflowModelVersion.trim();
+
+  if (!modelId) {
+    issues.push({
+      field: 'ROBOFLOW_MODEL_ID',
+      severity: 'error',
+      message: 'ROBOFLOW_MODEL_ID is not configured. Set it to the model/project ID from Roboflow’s Hosted Inference API snippet.',
+    });
+  } else if (/^https?:\/\//i.test(modelId) || modelId.includes('://') || /roboflow\.com/i.test(modelId)) {
+    issues.push({
+      field: 'ROBOFLOW_MODEL_ID',
+      severity: 'error',
+      message: 'ROBOFLOW_MODEL_ID must be the model/project ID only, not a URL. Use the project slug from the Roboflow Hosted Inference API snippet (for example gateguard-ai), not a Universe URL or display name.',
+    });
+  } else if (modelId.includes('/') || modelId.includes('\\')) {
+    issues.push({
+      field: 'ROBOFLOW_MODEL_ID',
+      severity: 'error',
+      message: 'ROBOFLOW_MODEL_ID must not contain a workspace/project path. Set ROBOFLOW_WORKSPACE separately and use only the model/project ID from the Hosted Inference API snippet.',
+    });
+  } else if (/[\s?#]/.test(modelId)) {
+    issues.push({
+      field: 'ROBOFLOW_MODEL_ID',
+      severity: 'error',
+      message: 'ROBOFLOW_MODEL_ID contains invalid characters. Use only the model/project ID from Roboflow’s Hosted Inference API snippet.',
+    });
   }
 
-  if (errors.length) {
-    console.error('[gateguard-api] Invalid Roboflow configuration; API cannot start:');
-    for (const error of errors) console.error(`  - ${error.message}`);
-    process.exit(1);
+  if (!/^\d+$/.test(version) || Number(version) <= 0) {
+    issues.push({
+      field: 'ROBOFLOW_MODEL_VERSION',
+      severity: 'error',
+      message: `ROBOFLOW_MODEL_VERSION must be a positive integer model version (for example 1). Current value: ${env.roboflowModelVersion || '(empty)'}`,
+    });
+  }
+
+  const keyIssue = roboflowApiKeyIssue('vehicle detection');
+  if (keyIssue) issues.push(keyIssue);
+  return issues;
+}
+
+export function roboflowWorkflowConfigIssues(): ConfigIssue[] {
+  const issues = roboflowBaseIssues();
+  if (!env.roboflowWorkspace.trim()) {
+    issues.push({ field: 'ROBOFLOW_WORKSPACE', severity: 'error', message: 'ROBOFLOW_WORKSPACE is required when Roboflow plate workflow is enabled.' });
+  }
+  if (!env.roboflowWorkflowId.trim()) {
+    issues.push({ field: 'ROBOFLOW_WORKFLOW_ID', severity: 'error', message: 'ROBOFLOW_WORKFLOW_ID is required when Roboflow plate workflow is enabled.' });
+  } else if (/[\s/\\?#]/.test(env.roboflowWorkflowId) || /^https?:\/\//i.test(env.roboflowWorkflowId)) {
+    issues.push({ field: 'ROBOFLOW_WORKFLOW_ID', severity: 'error', message: 'ROBOFLOW_WORKFLOW_ID must be the workflow slug only (for example new-workflow), not a URL/path.' });
+  }
+  const keyIssue = roboflowApiKeyIssue('plate workflow OCR');
+  if (keyIssue) issues.push(keyIssue);
+  return issues;
+}
+
+// Backward-compatible aggregate for callers that still need full Roboflow status.
+export function roboflowConfigIssues(): ConfigIssue[] {
+  const map = new Map<string, ConfigIssue>();
+  for (const issue of [...roboflowVehicleConfigIssues(), ...(env.roboflowLprEnabled ? roboflowWorkflowConfigIssues() : [])]) {
+    map.set(`${issue.field}:${issue.message}`, issue);
+  }
+  return Array.from(map.values());
+}
+
+export function roboflowComponentStatus(): {
+  vehicleDetection: { provider: AiProviderName; requiresRoboflow: boolean; configured: boolean; issues: ConfigIssue[] };
+  plateDetection: { provider: PlateDetectorProvider; requiresRoboflow: boolean; configured: boolean; issues: ConfigIssue[] };
+} {
+  const vehicleRequiresRoboflow = env.aiProvider === 'roboflow';
+  const vehicleIssues = vehicleRequiresRoboflow ? roboflowVehicleConfigIssues() : [];
+  const plateRequiresRoboflow = env.plateDetectorProvider === 'roboflow_workflow';
+  const plateIssues = plateRequiresRoboflow ? roboflowWorkflowConfigIssues() : [];
+  return {
+    vehicleDetection: {
+      provider: env.aiProvider,
+      requiresRoboflow: vehicleRequiresRoboflow,
+      configured: vehicleIssues.filter(i => i.severity === 'error').length === 0,
+      issues: vehicleIssues,
+    },
+    plateDetection: {
+      provider: env.plateDetectorProvider,
+      requiresRoboflow: plateRequiresRoboflow,
+      configured: plateIssues.filter(i => i.severity === 'error').length === 0,
+      issues: plateIssues,
+    },
+  };
+}
+
+export function assertRoboflowStartupConfig(): void {
+  // Do not hard-exit the whole API for Roboflow-only misconfiguration when local components may still work.
+  // Roboflow-dependent components fail with clear errors at inference/health time.
+  const status = roboflowComponentStatus();
+  const lines: string[] = [];
+
+  if (status.vehicleDetection.requiresRoboflow && !status.vehicleDetection.configured) {
+    lines.push('Vehicle detection is configured to use Roboflow but is not ready:');
+    for (const issue of status.vehicleDetection.issues.filter(i => i.severity === 'error')) lines.push(`  - ${issue.message}`);
+  }
+  if (status.plateDetection.requiresRoboflow && !status.plateDetection.configured) {
+    lines.push('Plate workflow OCR is configured to use Roboflow but is not ready:');
+    for (const issue of status.plateDetection.issues.filter(i => i.severity === 'error')) lines.push(`  - ${issue.message}`);
+  }
+
+  if (lines.length > 0) {
+    console.warn('[gateguard-api] Roboflow configuration issues detected (local components may still work):');
+    for (const line of lines) console.warn(`[gateguard-api] ${line}`);
   }
 }
 

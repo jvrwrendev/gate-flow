@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Edit, Plus, Search, Trash2, Video } from 'lucide-react'
+import { Edit, Eye, MoreVertical, Plus, Search, Trash2, Wifi, WifiOff } from 'lucide-react'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
@@ -14,6 +14,7 @@ import { Dialog, DialogContent, DialogFooter } from '@/components/ui/Dialog'
 import { Sheet, SheetContent, SheetFooter } from '@/components/ui/Sheet'
 import { Field, Input, Select } from '@/components/ui/Field'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
+import { Dropdown, DropdownItem, DropdownSeparator } from '@/components/ui/Dropdown'
 import { CameraPlaceholder } from '@/components/shared/VehicleImage'
 import { PageHeader } from '@/components/shared/PageHeader'
 import type { Camera as CameraType } from '@/types'
@@ -47,7 +48,24 @@ export function Cameras() {
         { key:'gate', header:'Gate', render:c=>c.gateId, value:c=>c.gateId },
         { key:'status', header:'Status', render:c=><Badge value={c.status} /> },
         { key:'last', header:'Last Connection', render:c=>new Date(c.lastConnection).toLocaleString('en-PH',{timeZone:'Asia/Manila',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}), value:c=>c.lastConnection },
-        { key:'actions', header:'Actions', sortable:false, render:c=><div className="flex gap-1" onClick={e=>e.stopPropagation()}><Button size="icon" variant="ghost" onClick={()=>openEdit(c)}><Edit className="h-4 w-4" /></Button><Button size="icon" variant="ghost" onClick={()=>{setData(prev=>({...prev,cameras:prev.cameras.map(x=>x.id===c.id?{...x,status:x.status==='Online'?'Offline':'Online',lastConnection:new Date().toISOString()}:x)}));audit('Changed camera status','Camera Management',c.name);toast('Camera status updated','success',c.name)}}><Video className="h-4 w-4" /></Button><Button size="icon" variant="ghost" onClick={()=>{setSelected(c);setDeleteId(c.id)}}><Trash2 className="h-4 w-4 text-red-600" /></Button></div> },
+        { key:'actions', header:'Actions', sortable:false, render:c=><div className="flex items-center gap-1" onClick={e=>e.stopPropagation()}>
+          <Button size="sm" variant="outline" onClick={()=>openEdit(c)}><Edit className="h-3.5 w-3.5" />Edit</Button>
+          <Dropdown
+            trigger={
+              <Button size="icon" variant="ghost" aria-label={`More actions for ${c.name}`} title="More actions">
+                <MoreVertical className="h-4 w-4" />
+              </Button>
+            }
+          >
+            <DropdownItem onSelect={()=>navigate(`/cameras/${c.id}`)}><Eye className="h-4 w-4" />View Details</DropdownItem>
+            <DropdownSeparator />
+            <DropdownItem onSelect={()=>{setData(prev=>({...prev,cameras:prev.cameras.map(x=>x.id===c.id?{...x,status:x.status==='Online'?'Offline':'Online',lastConnection:new Date().toISOString()}:x)}));audit('Changed camera status','Camera Management',c.name);toast('Camera status updated','success',c.name)}}>
+              {c.status==='Online' ? <WifiOff className="h-4 w-4" /> : <Wifi className="h-4 w-4" />}
+              {c.status==='Online' ? 'Set Offline' : 'Set Online'}
+            </DropdownItem>
+            <DropdownItem destructive onSelect={()=>{setSelected(c);setDeleteId(c.id)}}><Trash2 className="h-4 w-4" />Delete Camera</DropdownItem>
+          </Dropdown>
+        </div> },
       ]} />
     </CardContent></Card>
     <Sheet open={modal==='add'} onOpenChange={(open)=>!open && setModal(null)}>

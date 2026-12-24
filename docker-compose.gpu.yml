@@ -1,0 +1,12 @@
+services:
+  api:
+    image: gateguard-api:gpu
+    build:
+      args:
+        # Install CUDA-enabled PyTorch wheel. Pick the cuXXX index matching your host driver/CUDA support.
+        # Default uses CUDA 12.4 wheels (torch 2.6.x) compatible with RTX 3050 / Driver 595.
+        TORCH_INDEX_URL: ${TORCH_INDEX_URL:-https://download.pytorch.org/whl/cu124}
+    environment:
+      NVIDIA_VISIBLE_DEVICES: all
+      NVIDIA_DRIVER_CAPABILITIES: compute,utility
+    gpus: all

@@ -1,6 +1,6 @@
 import http from 'node:http';
 import { URL } from 'node:url';
-import { assertRoboflowStartupConfig, env } from './config/env.ts';
+import { assertRoboflowStartupConfig, env, roboflowComponentStatus } from './config/env.ts';
 import { db, seedIfEmpty, getSetting, setSetting } from './db/database.ts';
 import { sendJson, sendBuffer, readJsonBody, getAuthToken } from './utils/http.ts';
 import { getInferenceProvider } from './services/inference/index.ts';
@@ -54,7 +54,28 @@ async function handler(req: http.IncomingMessage, res: http.ServerResponse) {
     if (method === 'GET' && pathname === '/api/health') {
       const provider = getInferenceProvider();
       const health = await provider.health();
-      return sendJson(res, 200, { ok: true, service: 'gateguard-api', time: new Date().toISOString(), ai: { provider: provider.name, ...health } });
+      const components = roboflowComponentStatus();
+      return sendJson(res, 200, {
+        ok: true,
+        service: 'gateguard-api',
+        time: new Date().toISOString(),
+        ai: { provider: provider.name, ...health },
+        components: {
+          vehicleDetection: {
+            provider: components.vehicleDetection.provider,
+            requiresRoboflow: components.vehicleDetection.requiresRoboflow,
+            configured: components.vehicleDetection.configured,
+            issues: components.vehicleDetection.issues.map(i => i.message),
+          },
+          plateDetection: {
+            provider: components.plateDetection.provider,
+            requiresRoboflow: components.plateDetection.requiresRoboflow,
+            configured: components.plateDetection.configured,
+            issues: components.plateDetection.issues.map(i => i.message),
+          },
+          paddleOcrLocal: true,
+        },
+      });
     }
 
     if (pathname.startsWith('/api/') && !requireAuth(req)) {
@@ -150,6 +171,10 @@ async function handler(req: http.IncomingMessage, res: http.ServerResponse) {
         detections: result.detections,
         totalDetections: result.totalDetections,
         plate: result.plate,
+        plateText: result.plateText,
+        detection: result.detection,
+        ocr: result.ocr,
+        status: result.status,
         event: result.event,
         sessionDetectionCount: getSessionDetectionCount(),
       });
@@ -192,6 +217,10 @@ async function handler(req: http.IncomingMessage, res: http.ServerResponse) {
         detections: result.detections,
         totalDetections: result.totalDetections,
         plate: result.plate,
+        plateText: result.plateText,
+        detection: result.detection,
+        ocr: result.ocr,
+        status: result.status,
         // Extra fields for existing UI/testing session.
         event: result.event,
         sessionDetectionCount: getSessionDetectionCount(),

@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { CheckCircle2, Eye, Plus, Search, ShieldCheck, XCircle } from 'lucide-react'
+import { CheckCircle2, Eye, MoreVertical, Plus, Search, ShieldCheck, XCircle } from 'lucide-react'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
@@ -14,6 +14,7 @@ import { Dialog, DialogContent, DialogFooter } from '@/components/ui/Dialog'
 import { Sheet, SheetContent, SheetFooter } from '@/components/ui/Sheet'
 import { Field, Input, Select, Textarea } from '@/components/ui/Field'
 import { Tabs } from '@/components/ui/Tabs'
+import { Dropdown, DropdownItem, DropdownSeparator } from '@/components/ui/Dropdown'
 import { PageHeader } from '@/components/shared/PageHeader'
 import { vehicleTypes, vehicleColors } from '@/data/options'
 import { usePermissions } from '@/hooks/usePermissions'
@@ -78,12 +79,6 @@ export function Applications() {
     setData(prev => ({ ...prev, applications: [record, ...prev.applications] })); audit('Submitted application', 'Vehicle Applications', record.reference, 'Success', record.id); toast('Application submitted', 'success', record.reference); setAddOpen(false)
   }
 
-  const actionFor = (app: Application) => {
-    if (app.status === 'Pending Verification') return canVerify ? 'verify' : null
-    if (app.status === 'Pending Approval') return canApprove ? 'approve' : null
-    return null
-  }
-
   return <div className="space-y-5">
     <PageHeader title="Vehicle Applications" description="Verify, approve, or reject vehicle registration applications." actions={canCreate ? <Button onClick={() => { form.reset(); setAddOpen(true) }}><Plus className="h-4 w-4" />New Application</Button> : undefined} />
     <Card><CardContent className="space-y-4"><div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"><Tabs items={[{ value: 'Pending Verification', label: 'Verification', count: counts['Pending Verification'] }, { value: 'Pending Approval', label: 'Approval', count: counts['Pending Approval'] }, { value: 'Approved', label: 'Approved', count: counts.Approved }, { value: 'Rejected', label: 'Rejected', count: counts.Rejected }]} value={tab} onChange={setTab} /><div className="relative max-w-sm"><Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" /><Input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search applications..." className="pl-9" /></div></div>
@@ -94,7 +89,31 @@ export function Applications() {
         { key: 'vehicle', header: 'Vehicle', render: a => `${a.type} · ${a.color}`, value: a => a.type },
         { key: 'submitted', header: 'Submitted', render: a => new Date(a.submitted).toLocaleString('en-PH', { timeZone: 'Asia/Manila', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }), value: a => a.submitted },
         { key: 'status', header: 'Status', render: a => <Badge value={a.status} /> },
-        { key: 'actions', header: 'Actions', sortable: false, render: a => <div className="flex gap-1" onClick={e => e.stopPropagation()}>{actionFor(a) === 'verify' && <Button size="sm" variant="outline" onClick={() => setConfirm({ id: a.id, action: 'verify' })}><ShieldCheck className="h-3.5 w-3.5" />Verify</Button>}{actionFor(a) === 'approve' && <Button size="sm" variant="success" onClick={() => setConfirm({ id: a.id, action: 'approve' })}><CheckCircle2 className="h-3.5 w-3.5" />Approve</Button>}{((a.status === 'Pending Verification' && canReject) || (a.status === 'Pending Approval' && canReject)) && <Button size="sm" variant="destructive" onClick={() => setConfirm({ id: a.id, action: 'reject' })}><XCircle className="h-3.5 w-3.5" />Reject</Button>}<Button size="icon" variant="ghost" onClick={() => navigate(`/applications/${a.id}`)}><Eye className="h-4 w-4" /></Button></div> },
+        { key: 'actions', header: 'Actions', sortable: false, render: a => {
+          const isActionable = a.status === 'Pending Verification' || a.status === 'Pending Approval'
+          const canVerifyNow = canVerify && a.status === 'Pending Verification'
+          const canApproveNow = canApprove && a.status === 'Pending Approval'
+          const canRejectNow = canReject && isActionable
+          return <div className="flex items-center gap-1" onClick={e => e.stopPropagation()}>
+            <Button size="sm" variant="success" disabled={!canApproveNow} onClick={() => setConfirm({ id: a.id, action: 'approve' })}>
+              <CheckCircle2 className="h-3.5 w-3.5" />Approve
+            </Button>
+            <Button size="sm" variant="destructive" disabled={!canRejectNow} onClick={() => setConfirm({ id: a.id, action: 'reject' })}>
+              <XCircle className="h-3.5 w-3.5" />Reject
+            </Button>
+            <Dropdown
+              trigger={
+                <Button size="icon" variant="ghost" aria-label={`More actions for ${a.reference}`} title="More actions">
+                  <MoreVertical className="h-4 w-4" />
+                </Button>
+              }
+            >
+              {canVerifyNow && <DropdownItem onSelect={() => setConfirm({ id: a.id, action: 'verify' })}><ShieldCheck className="h-4 w-4" />Verify Application</DropdownItem>}
+              {canVerifyNow && <DropdownSeparator />}
+              <DropdownItem onSelect={() => navigate(`/applications/${a.id}`)}><Eye className="h-4 w-4" />View Details</DropdownItem>
+            </Dropdown>
+          </div>
+        } },
       ]} />
     </CardContent></Card>
     <Sheet open={addOpen} onOpenChange={setAddOpen}>

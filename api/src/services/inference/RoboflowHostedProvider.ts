@@ -1,4 +1,4 @@
-import { env, roboflowConfigIssues } from '../../config/env.ts';
+import { env, roboflowVehicleConfigIssues } from '../../config/env.ts';
 import type { DetectionBox, InferenceProvider, InferenceResult } from './types.ts';
 
 function normalizeLabel(label: unknown): string {
@@ -10,11 +10,9 @@ export class RoboflowHostedProvider implements InferenceProvider {
   name = 'roboflow';
 
   async detectImage(input: { imageBase64: string; mimeType?: string }): Promise<InferenceResult> {
-    const issues = roboflowConfigIssues();
+    const issues = roboflowVehicleConfigIssues();
     const configError = issues.find(i => i.severity === 'error');
-    if (configError) throw new Error(`Invalid Roboflow configuration: ${configError.message}`);
-    const keyIssue = issues.find(i => i.field === 'ROBOFLOW_API_KEY');
-    if (keyIssue) throw new Error(keyIssue.message);
+    if (configError) throw new Error(configError.message);
 
     const modelPath = `${encodeURIComponent(env.roboflowModelId.trim())}/${encodeURIComponent(env.roboflowModelVersion.trim())}`;
     const params = new URLSearchParams({
@@ -96,11 +94,9 @@ export class RoboflowHostedProvider implements InferenceProvider {
   }
 
   async health(): Promise<{ ok: boolean; detail: string }> {
-    const issues = roboflowConfigIssues();
+    const issues = roboflowVehicleConfigIssues();
     const error = issues.find(i => i.severity === 'error');
     if (error) return { ok: false, detail: error.message };
-    const warning = issues.find(i => i.severity === 'warning');
-    if (warning) return { ok: false, detail: warning.message };
     return { ok: true, detail: `Configured for ${env.roboflowModelId}/${env.roboflowModelVersion} via ${env.roboflowApiUrl}` };
   }
 }

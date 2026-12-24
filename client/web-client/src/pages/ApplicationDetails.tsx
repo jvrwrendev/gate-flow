@@ -1,4 +1,4 @@
-import { ArrowLeft, CheckCircle2, ShieldCheck, XCircle } from 'lucide-react'
+import { ArrowLeft, CheckCircle2, MoreVertical, ShieldCheck, XCircle } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { useApp } from '@/context/AppContext'
@@ -7,6 +7,7 @@ import { Badge } from '@/components/ui/Badge'
 import { Button } from '@/components/ui/Button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card'
 import { Dialog, DialogContent, DialogFooter } from '@/components/ui/Dialog'
+import { Dropdown, DropdownItem, DropdownSeparator } from '@/components/ui/Dropdown'
 import { Field, Textarea } from '@/components/ui/Field'
 import { PageHeader } from '@/components/shared/PageHeader'
 import { DetailField, DetailGrid, DetailSection } from '@/components/shared/DetailField'
@@ -65,24 +66,32 @@ export function ApplicationDetails() {
     toast('Application rejected', 'error', record.reference)
   }
 
+  const isActionable = app.status === 'Pending Verification' || app.status === 'Pending Approval'
+  const canVerifyNow = canVerify && app.status === 'Pending Verification'
+  const canApproveNow = canApprove && app.status === 'Pending Approval'
+  const canRejectNow = canReject && isActionable
+
   return (
     <div className="space-y-5">
       <PageHeader
         title={app.reference}
         description={`${app.ownerName} · ${app.plate}`}
         actions={
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Badge value={app.status} />
-            {app.status === 'Pending Verification' && canVerify && (
-              <Button variant="outline" onClick={() => setConfirm('verify')}><ShieldCheck className="h-4 w-4" />Verify</Button>
-            )}
-            {app.status === 'Pending Approval' && canApprove && (
-              <Button variant="success" onClick={() => setConfirm('approve')}><CheckCircle2 className="h-4 w-4" />Approve</Button>
-            )}
-            {(app.status === 'Pending Verification' || app.status === 'Pending Approval') && canReject && (
-              <Button variant="destructive" onClick={() => setConfirm('reject')}><XCircle className="h-4 w-4" />Reject</Button>
-            )}
-            <Button variant="outline" onClick={() => navigate('/applications')}><ArrowLeft className="h-4 w-4" />Back</Button>
+            <Button variant="success" disabled={!canApproveNow} onClick={() => setConfirm('approve')}><CheckCircle2 className="h-4 w-4" />Approve</Button>
+            <Button variant="destructive" disabled={!canRejectNow} onClick={() => setConfirm('reject')}><XCircle className="h-4 w-4" />Reject</Button>
+            <Dropdown
+              trigger={
+                <Button size="icon" variant="ghost" aria-label="More actions" title="More actions">
+                  <MoreVertical className="h-4 w-4" />
+                </Button>
+              }
+            >
+              {canVerifyNow && <DropdownItem onSelect={() => setConfirm('verify')}><ShieldCheck className="h-4 w-4" />Verify Application</DropdownItem>}
+              {canVerifyNow && <DropdownSeparator />}
+              <DropdownItem onSelect={() => navigate('/applications')}><ArrowLeft className="h-4 w-4" />Back</DropdownItem>
+            </Dropdown>
           </div>
         }
       />

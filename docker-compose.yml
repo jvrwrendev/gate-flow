@@ -1,0 +1,75 @@
+name: gateguard
+
+services:
+  api:
+    build:
+      context: .
+      dockerfile: api/Dockerfile
+      args:
+        # CPU default. For NVIDIA GPU builds, override with a CUDA wheel index, e.g.:
+        # TORCH_INDEX_URL=https://download.pytorch.org/whl/cu124
+        TORCH_INDEX_URL: ${TORCH_INDEX_URL:-https://download.pytorch.org/whl/cpu}
+        TORCH_VERSION: ${TORCH_VERSION:-}
+    image: gateguard-api:local
+    container_name: gateguard-api
+    env_file:
+      - ./api/.env
+    environment:
+      PORT: ${PORT:-4000}
+      DATABASE_URL: ${DATABASE_URL:-./data/gateguard.db}
+      APP_ORIGIN: ${APP_ORIGIN:-http://localhost:8080}
+      # Python runtimes inside container (override host-specific paths from api/.env)
+      YOLO_PYTHON: /opt/venv/bin/python
+      PADDLEOCR_PYTHON: /opt/venv/bin/python
+      YOLO_MODEL_PATH: ${YOLO_MODEL_PATH:-./best.pt}
+      PLATE_DETECTOR_PROVIDER: ${PLATE_DETECTOR_PROVIDER:-yolo11}
+      FFMPEG_PATH: ${FFMPEG_PATH:-ffmpeg}
+    ports:
+      - "${API_PORT:-4000}:4000"
+    volumes:
+      # Persist existing SQLite DB (WAL/SHM files stay alongside it). Do not replace this directory.
+      - ./api/data:/app/api/data
+      # Persist model/runtime caches (PaddleOCR model downloads, Ultralytics settings/cache).
+      - paddle_cache:/home/node/.paddlex
+      - paddleocr_cache:/home/node/.paddleocr
+      - ultralytics_cache:/home/node/.config/Ultralytics
+    # Linux RTSP cameras work over network. For server-side USB/V4L2 capture, uncomment:
+    # devices:
+    #   - /dev/video0:/dev/video0
+    # group_add:
+    #   - "video"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
+
+  web:
+    build:
+      context: .
+      dockerfile: client/web-client/Dockerfile
+      args:
+        # Browser-accessible API URL (host-exposed). Do NOT use Docker-internal service name.
+        VITE_API_BASE_URL: ${VITE_API_BASE_URL:-http://localhost:4000}
+        VITE_API_TOKEN: ${VITE_API_TOKEN:-}
+    image: gateguard-web:local
+    container_name: gateguard-web
+    ports:
+      - "${WEB_PORT:-8080}:80"
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1/ || exit 1"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
+
+volumes:
+  paddle_cache:
+  paddleocr_cache:
+  ultralytics_cache:

@@ -3,11 +3,16 @@ import { api } from './api';
 export type DetectionBox = { classLabel: string; confidence: number; x: number; y: number; width: number; height: number };
 export type PlateBox = { x: number; y: number; width: number; height: number; confidence: number; label: string };
 export type PlateResult = {
-  status: 'Processing' | 'Text Recognized' | 'Plate Detected' | 'No Plate Found' | 'Recognition Failed';
+  status: 'Processing' | 'Text Recognized' | 'Plate Detected' | 'No Plate Found' | 'Recognition Failed' | 'Plate Recognized' | 'No Plate Detected';
   plateNumber: string | null;
   confidence: number | null;
   boxes: PlateBox[];
   error?: string;
+  text?: string | null;
+  detectionConfidence?: number | null;
+  ocrConfidence?: number | null;
+  croppedImage?: string | null;
+  engine?: string;
 };
 export type DetectionEvent = {
   id: string;

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { ArrowLeft, CheckCircle2, Clock3, QrCode, XCircle } from 'lucide-react'
+import { ArrowLeft, CheckCircle2, Clock3, MoreVertical, QrCode, XCircle } from 'lucide-react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { useApp } from '@/context/AppContext'
 import { useToast } from '@/components/ui/Toast'
@@ -8,6 +8,7 @@ import { Badge } from '@/components/ui/Badge'
 import { Button } from '@/components/ui/Button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card'
 import { Dialog, DialogContent, DialogFooter } from '@/components/ui/Dialog'
+import { Dropdown, DropdownItem, DropdownSeparator } from '@/components/ui/Dropdown'
 import { Field, Textarea } from '@/components/ui/Field'
 import { PageHeader } from '@/components/shared/PageHeader'
 import { DetailField, DetailGrid, DetailSection } from '@/components/shared/DetailField'
@@ -114,13 +115,14 @@ export function VisitorApplicationDetails() {
       description={app.reference}
       actions={<div className="flex flex-wrap items-center gap-2">
         <Badge value={app.status} />
-        {canReview && app.status === 'Pending' && <Button variant="outline" onClick={() => setConfirm('review')}><Clock3 className="h-4 w-4" />Under Review</Button>}
-        {(canApprove || canRejectAction) && (app.status === 'Pending' || app.status === 'Under Review') && <>
-          {canApprove && <Button variant="success" onClick={() => setConfirm('approve')}><CheckCircle2 className="h-4 w-4" />Approve</Button>}
-          {canRejectAction && <Button variant="destructive" onClick={() => setConfirm('reject')}><XCircle className="h-4 w-4" />Reject</Button>}
-        </>}
-        {canManage && app.status === 'Approved' && <Button variant="outline" onClick={() => setConfirm('complete')}>Mark Completed</Button>}
-        <Button variant="outline" onClick={() => navigate('/visitor-applications')}><ArrowLeft className="h-4 w-4" />Back</Button>
+        <Button variant="success" disabled={!canApprove || !(app.status === 'Pending' || app.status === 'Under Review')} onClick={() => setConfirm('approve')}><CheckCircle2 className="h-4 w-4" />Approve</Button>
+        <Button variant="destructive" disabled={!canRejectAction || !(app.status === 'Pending' || app.status === 'Under Review')} onClick={() => setConfirm('reject')}><XCircle className="h-4 w-4" />Reject</Button>
+        <Dropdown trigger={<Button size="icon" variant="ghost" aria-label="More actions" title="More actions"><MoreVertical className="h-4 w-4" /></Button>}>
+          {canReview && app.status === 'Pending' && <DropdownItem onSelect={() => setConfirm('review')}><Clock3 className="h-4 w-4" />Mark Under Review</DropdownItem>}
+          {canManage && app.status === 'Approved' && <DropdownItem onSelect={() => setConfirm('complete')}><CheckCircle2 className="h-4 w-4" />Mark Completed</DropdownItem>}
+          {(canReview && app.status === 'Pending' || canManage && app.status === 'Approved') && <DropdownSeparator />}
+          <DropdownItem onSelect={() => navigate('/visitor-applications')}><ArrowLeft className="h-4 w-4" />Back</DropdownItem>
+        </Dropdown>
       </div>}
     />
 

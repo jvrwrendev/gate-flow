@@ -21,6 +21,8 @@ export type PaddleOcrRecognition = {
   texts: string[];
   scores: number[];
   box: PaddlePlateBox | null;
+  cropBase64?: string | null;
+  cropMimeType?: string | null;
   error?: string;
 };
 
@@ -148,6 +150,8 @@ function normalizeRecognition(parsed: any, box: PaddlePlateBox | null): PaddleOc
     .sort((a: { text: string; confidence: number }, b: { text: string; confidence: number }) => b.confidence - a.confidence);
 
   const best = pairs[0] || null;
+  const cropBase64 = typeof parsed?.crop?.cropBase64 === 'string' && parsed.crop.cropBase64 ? parsed.crop.cropBase64 : null;
+  const cropMimeType = typeof parsed?.crop?.cropMimeType === 'string' && parsed.crop.cropMimeType ? parsed.crop.cropMimeType : null;
   return {
     success: true,
     plateNumber: best?.text ?? null,
@@ -155,6 +159,8 @@ function normalizeRecognition(parsed: any, box: PaddlePlateBox | null): PaddleOc
     texts,
     scores,
     box,
+    cropBase64,
+    cropMimeType,
   };
 }
 

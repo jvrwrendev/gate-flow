@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Edit, Plus, Search, ShieldOff, Trash2 } from 'lucide-react'
+import { Edit, Eye, MoreVertical, Plus, Search, Shield, ShieldOff, Trash2 } from 'lucide-react'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
@@ -13,6 +13,7 @@ import { DataTable } from '@/components/shared/DataTable'
 import { Sheet, SheetContent, SheetFooter } from '@/components/ui/Sheet'
 import { Field, Input, Select } from '@/components/ui/Field'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
+import { Dropdown, DropdownItem, DropdownSeparator } from '@/components/ui/Dropdown'
 import { PageHeader } from '@/components/shared/PageHeader'
 import { vehicleTypes, vehicleColors } from '@/data/options'
 import type { Vehicle, VehicleColor, VehicleType } from '@/types'
@@ -58,7 +59,26 @@ export function Vehicles() {
         { key: 'color', header: 'Color', render: v => v.color, value: v => v.color },
         { key: 'registered', header: 'Registered', render: v => v.registrationDate, value: v => v.registrationDate },
         { key: 'status', header: 'Status', render: v => <Badge value={v.status} /> },
-        { key: 'actions', header: 'Actions', sortable: false, render: v => <div className="flex gap-1" onClick={e => e.stopPropagation()}><Button size="icon" variant="ghost" onClick={() => openEdit(v)}><Edit className="h-4 w-4" /></Button><Button size="icon" variant="ghost" onClick={() => toggleSuspend(v)}><ShieldOff className="h-4 w-4" /></Button><Button size="icon" variant="ghost" onClick={() => { setSelected(v); setDeleteId(v.id) }}><Trash2 className="h-4 w-4 text-red-600" /></Button></div> },
+        { key: 'actions', header: 'Actions', sortable: false, render: v => (
+          <div className="flex items-center gap-1" onClick={e => e.stopPropagation()}>
+            <Button size="sm" variant="outline" onClick={() => openEdit(v)}><Edit className="h-3.5 w-3.5" />Edit</Button>
+            <Dropdown
+              trigger={
+                <Button size="icon" variant="ghost" aria-label={`More actions for ${v.plate}`} title="More actions">
+                  <MoreVertical className="h-4 w-4" />
+                </Button>
+              }
+            >
+              <DropdownItem onSelect={() => navigate(`/vehicles/${v.id}`)}><Eye className="h-4 w-4" />View Details</DropdownItem>
+              <DropdownSeparator />
+              <DropdownItem onSelect={() => toggleSuspend(v)}>
+                {v.status === 'Suspended' ? <Shield className="h-4 w-4" /> : <ShieldOff className="h-4 w-4" />}
+                {v.status === 'Suspended' ? 'Reactivate Vehicle' : 'Suspend Vehicle'}
+              </DropdownItem>
+              <DropdownItem destructive onSelect={() => { setSelected(v); setDeleteId(v.id) }}><Trash2 className="h-4 w-4" />Delete Vehicle</DropdownItem>
+            </Dropdown>
+          </div>
+        ) },
       ]} />
     </CardContent></Card>
     <Sheet open={modal === 'add'} onOpenChange={(open) => !open && setModal(null)}>

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { AlertTriangle, Edit, Plus, Trash2 } from 'lucide-react'
+import { AlertTriangle, Edit, MoreVertical, Plus, Trash2 } from 'lucide-react'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
@@ -14,6 +14,7 @@ import { Sheet, SheetContent, SheetFooter } from '@/components/ui/Sheet'
 import { Field, Input, Select } from '@/components/ui/Field'
 import { Switch } from '@/components/ui/Switch'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
+import { Dropdown, DropdownItem } from '@/components/ui/Dropdown'
 import { PageHeader } from '@/components/shared/PageHeader'
 import { weekdays } from '@/data/options'
 import type { AccessRule } from '@/types'
@@ -48,7 +49,18 @@ export function AccessRules() {
         { key:'expires', header:'Expires', render:r=><span className={expired(r)?'font-semibold text-red-600':''}>{r.expires}</span>, value:r=>r.expires },
         { key:'active', header:'Active', render:r=><Switch checked={r.active} onCheckedChange={checked=>{setData(prev=>({...prev,accessRules:prev.accessRules.map(x=>x.id===r.id?{...x,active:checked}:x)}));audit(`${checked?'Activated':'Deactivated'} access rule`,'Access Rules',r.name);toast('Rule updated','success',r.name)}} label={`Toggle ${r.name}`} /> },
         { key:'auto', header:'Auto Approval', render:r=><Badge value={r.autoApproval?'Enabled':'Disabled'} variant={r.autoApproval?'success':'secondary'} /> },
-        { key:'actions', header:'Actions', sortable:false, render:r=><div className="flex gap-1"><Button size="icon" variant="ghost" onClick={()=>openEdit(r)}><Edit className="h-4 w-4" /></Button><Button size="icon" variant="ghost" onClick={()=>{setSelected(r);setDeleteId(r.id)}}><Trash2 className="h-4 w-4 text-red-600" /></Button></div> },
+        { key:'actions', header:'Actions', sortable:false, render:r=><div className="flex items-center gap-1" onClick={e=>e.stopPropagation()}>
+          <Button size="sm" variant="outline" onClick={()=>openEdit(r)}><Edit className="h-3.5 w-3.5" />Edit</Button>
+          <Dropdown
+            trigger={
+              <Button size="icon" variant="ghost" aria-label={`More actions for ${r.name}`} title="More actions">
+                <MoreVertical className="h-4 w-4" />
+              </Button>
+            }
+          >
+            <DropdownItem destructive onSelect={()=>{setSelected(r);setDeleteId(r.id)}}><Trash2 className="h-4 w-4" />Delete Rule</DropdownItem>
+          </Dropdown>
+        </div> },
       ]} />
     </CardContent></Card>
     <Sheet open={modal==='add'} onOpenChange={(open)=>!open && setModal(null)}>
