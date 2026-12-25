@@ -6,10 +6,15 @@ import { Badge } from '@/components/ui/Badge'
 import { Button } from '@/components/ui/Button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card'
 import { Dropdown, DropdownItem } from '@/components/ui/Dropdown'
+import { Dialog, DialogContent } from '@/components/ui/Dialog'
 import { Select } from '@/components/ui/Field'
 import { PageHeader } from '@/components/shared/PageHeader'
+import { CaptureImage } from '@/components/shared/CaptureImage'
+import { SnapshotImage } from '@/components/shared/SnapshotImage'
+import { DetectionOverlay, markersFromEvent } from '@/components/shared/DetectionOverlay'
+import { DetectionDetails } from '@/components/detection/DetectionDetails'
 import { cn, formatTime } from '@/lib/utils'
-import { detectionApi, type DetectionEvent, type DetectionBox } from '@/services/detectionApi'
+import { detectionApi, directionForCamera, type DetectionEvent } from '@/services/detectionApi'
 import { useDetectionFeed } from '@/hooks/useDetectionFeed'
 
 type CameraRole = 'entrance' | 'exit'
@@ -40,7 +45,7 @@ function normalizeSourceType(value: string | undefined): SourceType {
 export function LiveMonitor() {
   const { data } = useApp()
   const { toast } = useToast()
-  const { detections, cameras: apiCameras, health, refresh, sessionDetectionCount, setDetections, setSessionDetectionCount } = useDetectionFeed({ pollMs: 4000, limit: 50 })
+  const { detections, cameras: apiCameras, health, refresh, sessionDetectionCount, setSessionDetectionCount } = useDetectionFeed({ pollMs: 4000, limit: 50 })
   const [now, setNow] = useState(new Date())
   const [activeCameraId, setActiveCameraId] = useState('')
   const [busyId, setBusyId] = useState<string | null>(null)
@@ -61,7 +66,13 @@ export function LiveMonitor() {
   const [clearing, setClearing] = useState(false)
   const [uploadPreview, setUploadPreview] = useState<{ name: string; url: string } | null>(null)
   const [uploadResult, setUploadResult] = useState<DetectionEvent | null>(null)
+  const [uploadSourceSize, setUploadSourceSize] = useState<{ width: number; height: number } | undefined>(undefined)
   const [uploadImgTick, setUploadImgTick] = useState(0)
+  const [uploadImgNode, setUploadImgNode] = useState<HTMLImageElement | null>(null)
+  const [liveByCamera, setLiveByCamera] = useState<Record<string, DetectionEvent | null>>({})
+  const [liveSourceSizeByCamera, setLiveSourceSizeByCamera] = useState<Record<string, { width: number; height: number }>>({})
+  const [mediaNodeByCamera, setMediaNodeByCamera] = useState<Record<string, HTMLVideoElement | HTMLImageElement | null>>({})
+  const [selectedHistory, setSelectedHistory] = useState<DetectionEvent | null>(null)
   const [ocrStatusByCamera, setOcrStatusByCamera] = useState<Record<string, string>>({})
   const [analyzedFrameSizeByCamera, setAnalyzedFrameSizeByCamera] = useState<Record<string, { width: number; height: number }>>({})
   const uploadInputRef = useRef<HTMLInputElement | null>(null)
@@ -75,6 +86,7 @@ export function LiveMonitor() {
   const detectTimers = useRef<Record<string, number>>({})
   const analyzing = useRef<Record<string, boolean>>({})
   const detectingRef = useRef<Record<string, boolean>>({})
+  const mediaRefCallbacks = useRef<Record<string, (node: HTMLVideoElement | HTMLImageElement | null) => void>>({})
   const mounted = useRef(true)
 
   const cameras = useMemo<MonitorCamera[]>(() => {
@@ -284,19 +296,43 @@ export function LiveMonitor() {
       const cam = cameras.find(c => c.id === cameraId)
       // Store the exact frame size sent for detection so overlay mapping uses the same coordinate space.
       setAnalyzedFrameSizeByCamera(p => ({ ...p, [cameraId]: { width: w, height: h } }))
-      const res = await detectionApi.analyze({ cameraId, gateId: cam?.gateId, imageBase64, mimeType: 'image/jpeg', source: 'camera', confidenceThreshold })
+      const res = await detectionApi.analyze({
+        cameraId,
+        cameraName: cam?.name,
+        gateId: cam?.gateId,
+        direction: cam ? directionForCamera({ id: cam.id, name: cam.name }) : undefined,
+        imageBase64,
+        mimeType: 'image/jpeg',
+        source: 'camera',
+        confidenceThreshold,
+        imageWidth: w,
+        imageHeight: h,
+      })
       if (!mounted.current) return
       setUsbErrors(p => ({ ...p, [cameraId]: null }))
       const ocrStatus = res.plate?.status || res.event?.plate?.status || 'No Plate Found'
       setOcrStatusByCamera(p => ({ ...p, [cameraId]: ocrStatus }))
-      if (res.event) {
-        const nextEvent = res.event as DetectionEvent
-        setDetections(prev => [nextEvent, ...prev.filter(e => e.id !== nextEvent.id)].slice(0, 50))
+      const detectedSize = res.frameWidth && res.frameHeight
+        ? { width: res.frameWidth, height: res.frameHeight }
+        : { width: w, height: h }
+      setLiveSourceSizeByCamera(p => ({ ...p, [cameraId]: detectedSize }))
+      if (res.event) setLiveByCamera(p => ({ ...p, [cameraId]: res.event || null }))
+      // One success notification per new passage/capture only. Duplicate frames refresh nothing in the DB.
+      const firstNew = res.captures?.find(c => c.isNew && c.persisted) || (res.capture?.isNew && res.capture.persisted ? res.capture : null)
+      if (firstNew) {
+        const extra = (res.tracking?.newCaptures || 0) > 1 ? ` (+${(res.tracking?.newCaptures || 1) - 1} more)` : ''
+        const imageNote = firstNew.captureStatus === 'failed' ? ' · image files unavailable' : firstNew.captureStatus === 'partial' ? ' · some images unavailable' : ''
+        toast(
+          firstNew.captureStatus === 'failed' ? 'Capture saved without images' : 'Vehicle capture saved',
+          firstNew.captureStatus === 'failed' ? 'info' : 'success',
+          `${firstNew.plateNumber ? `Plate ${firstNew.plateNumber}` : (firstNew.ocrStatus || 'Plate unreadable')} · ${firstNew.cameraName} · ${firstNew.direction}${extra}${imageNote}`,
+        )
+      } else if (res.persistenceError) {
+        toast('Capture could not be saved', 'error', res.persistenceError)
       }
-      const primary = res.event?.primaryClass || res.detections?.[0]?.class
-      if (!primary) toast('No vehicle detected', 'info', res.event?.reason || 'No vehicle detected above confidence threshold.')
-      // Refresh in background so history stays in sync without delaying the next frame.
-      void refresh()
+      // Refresh persisted history only when a capture was created or enriched (never per duplicate frame).
+      const changed = Boolean(res.capture?.isNew || res.capture?.updated || res.captures?.some(c => c.isNew || c.updated))
+      if (changed) void refresh()
     } catch (e: any) {
       const msg = e?.message || 'Failed to analyze frame'
       if (mounted.current) {
@@ -346,17 +382,20 @@ export function LiveMonitor() {
   const clearResults = async () => {
     setClearing(true)
     try {
-      await detectionApi.clearSession()
-      setDetections([])
-      setSessionDetectionCount(0)
+      const res = await detectionApi.clearSession()
+      // Only live preview/tracking state is cleared; saved capture history and image files remain.
       setUploadResult(null)
+      setUploadSourceSize(undefined)
+      setLiveByCamera({})
+      setLiveSourceSizeByCamera({})
       setOcrStatusByCamera({})
       if (uploadPreview?.url) URL.revokeObjectURL(uploadPreview.url)
       setUploadPreview(null)
-      toast('Results cleared', 'success', 'Temporary detection results were cleared.')
+      if (typeof res.totalDetections === 'number') setSessionDetectionCount(res.totalDetections)
+      toast('Live preview cleared', 'success', 'Tracking state and preview were reset. Saved detection history was kept.')
       await refresh()
     } catch (e: any) {
-      toast('Clear failed', 'error', e?.message || 'Could not clear results')
+      toast('Clear failed', 'error', e?.message || 'Could not clear preview state')
     } finally {
       setClearing(false)
     }
@@ -373,6 +412,8 @@ export function LiveMonitor() {
     if (uploadPreview?.url) URL.revokeObjectURL(uploadPreview.url)
     const url = URL.createObjectURL(file)
     setUploadPreview({ name: file.name, url })
+    setUploadResult(null)
+    setUploadSourceSize(undefined)
     setUploadBusy(true)
     setOcrStatusByCamera(p => ({ ...p, [cameraId]: 'Processing' }))
     try {
@@ -389,24 +430,36 @@ export function LiveMonitor() {
       })
       const res = await detectionApi.analyze({
         cameraId,
+        cameraName: cam?.name,
         gateId: cam?.gateId,
+        direction: cam ? directionForCamera({ id: cam.id, name: cam.name }) : undefined,
         imageBase64: base64,
         mimeType: file.type || 'image/jpeg',
         source: 'upload',
         confidenceThreshold,
       })
       if (res.event) setUploadResult(res.event)
+      setUploadSourceSize(res.frameWidth && res.frameHeight ? { width: res.frameWidth, height: res.frameHeight } : undefined)
       const ocrStatus = res.plate?.status || res.event?.plate?.status || 'No Plate Found'
       setOcrStatusByCamera(p => ({ ...p, [cameraId]: ocrStatus }))
-      const count = res.totalDetections ?? res.detections?.length ?? 0
-      const plateText = res.plate?.plateNumber || res.event?.plate?.plateNumber
-      toast(
-        count > 0 ? 'Detection completed' : 'No vehicle detected',
-        count > 0 ? 'success' : 'info',
-        count > 0
-          ? `${count} detection(s)${plateText ? ` • Plate: ${plateText}` : ''}`
-          : (res.event?.reason || 'The model returned no detections above the confidence threshold.'),
-      )
+      const saved = res.capture?.persisted ? res.capture : res.captures?.find(c => c.persisted)
+      const plateText = saved?.plateNumber || res.plate?.plateNumber || res.event?.plate?.plateNumber
+      if (saved) {
+        const failedImages = saved.captureStatus === 'failed'
+        toast(
+          saved.isNew ? (failedImages ? 'Capture saved without images' : 'Vehicle capture saved') : 'Detection completed',
+          failedImages ? 'info' : (saved.isNew ? 'success' : 'info'),
+          `${plateText ? `Plate ${plateText}` : (saved.ocrStatus || 'Plate unreadable')} · ${saved.cameraName || cam?.name || cameraId} · ${failedImages ? 'Metadata saved to history; image files unavailable.' : 'Image saved to history.'}`,
+        )
+      } else if (res.persistenceError) {
+        toast('Capture could not be saved', 'error', res.persistenceError)
+      } else {
+        toast(
+          'No vehicle or plate captured',
+          'info',
+          res.event?.reason || 'The model returned no detections above the confidence threshold.',
+        )
+      }
       await refresh()
     } catch (e: any) {
       setOcrStatusByCamera(p => ({ ...p, [cameraId]: 'Recognition Failed' }))
@@ -426,9 +479,24 @@ export function LiveMonitor() {
     setBusyId(cameraId)
     try {
       const res = await detectionApi.detectCamera(cameraId)
-      const primary = res.event?.primaryClass || res.detections?.[0]?.class
-      const confidence = res.event?.confidence ?? res.detections?.[0]?.confidence
-      toast('Detection completed', 'success', primary ? `${primary} (${Math.round((confidence || 0) * 100)}%)` : (res.event?.reason || 'No vehicle detected.'))
+      if (res.frameWidth && res.frameHeight) setLiveSourceSizeByCamera(p => ({ ...p, [cameraId]: { width: res.frameWidth as number, height: res.frameHeight as number } }))
+      if (res.event) setLiveByCamera(p => ({ ...p, [cameraId]: res.event || null }))
+      const firstNew = res.captures?.find(c => c.isNew && c.persisted) || (res.capture?.isNew && res.capture.persisted ? res.capture : null)
+      const primary = res.event?.vehicleType || res.event?.primaryClass || res.detections?.[0]?.class
+      if (firstNew) {
+        const failedImages = firstNew.captureStatus === 'failed'
+        toast(
+          failedImages ? 'Capture saved without images' : 'Vehicle capture saved',
+          failedImages ? 'info' : 'success',
+          `${firstNew.plateNumber ? `Plate ${firstNew.plateNumber}` : (firstNew.ocrStatus || 'Plate unreadable')} · ${firstNew.cameraName} · ${firstNew.direction}${failedImages ? ' · image files unavailable' : ''}`,
+        )
+      } else if (res.persistenceError) {
+        toast('Capture could not be saved', 'error', res.persistenceError)
+      } else if (res.event && (primary || res.event.plate?.boxes?.length || res.event.plate?.plateNumber)) {
+        toast('Passage already captured', 'info', `${primary || 'Plate'} · ${res.event.plateNumber || res.event.plate?.plateNumber || res.event.reason}`)
+      } else {
+        toast('No vehicle detected', 'info', res.event?.reason || 'No vehicle detected above confidence threshold.')
+      }
       setFrameKeys(k => ({ ...k, [cameraId]: Date.now() }))
       await refresh()
       setActiveCameraId(cameraId)
@@ -438,6 +506,12 @@ export function LiveMonitor() {
 
   const refreshFrame = (cameraId: string) => {
     setFrameErrors(p => ({ ...p, [cameraId]: null }))
+    setLiveByCamera(p => {
+      if (!(cameraId in p)) return p
+      const next = { ...p }
+      delete next[cameraId]
+      return next
+    })
     setFrameKeys(k => ({ ...k, [cameraId]: Date.now() }))
   }
 
@@ -453,12 +527,48 @@ export function LiveMonitor() {
     return m
   }, [detections])
 
+  // Stable per-camera ref callbacks are required: an inline ref callback triggers React's ref cleanup +
+  // reattach on every render, and updating media-node state from that cycle causes an infinite render loop.
+  const mediaRefFor = useCallback((cameraId: string) => {
+    let callback = mediaRefCallbacks.current[cameraId]
+    if (!callback) {
+      callback = (node: HTMLVideoElement | HTMLImageElement | null) => {
+        if (node instanceof HTMLVideoElement) {
+          videoRefs.current[cameraId] = node
+          const stream = streamRefs.current[cameraId]
+          if (stream && node.srcObject !== stream) node.srcObject = stream
+        } else if (node instanceof HTMLImageElement) {
+          imageRefs.current[cameraId] = node
+        } else {
+          delete videoRefs.current[cameraId]
+          delete imageRefs.current[cameraId]
+        }
+        setMediaNodeByCamera(prev => (prev[cameraId] === node ? prev : { ...prev, [cameraId]: node }))
+      }
+      mediaRefCallbacks.current[cameraId] = callback
+    }
+    return callback
+  }, [])
+
+  const uploadPreviewRef = useCallback((node: HTMLImageElement | null) => {
+    uploadImgRef.current = node
+    setUploadImgNode(prev => (prev === node ? prev : node))
+  }, [])
+
+  useEffect(() => {
+    for (const [cameraId, stream] of Object.entries(usbStreams)) {
+      const video = videoRefs.current[cameraId]
+      if (video && video.srcObject !== stream) video.srcObject = stream
+    }
+  }, [usbStreams])
+
   const activeCamera = cameras.find(c => c.id === activeCameraId) ?? cameras[0]
-  const activeDetection = activeCamera ? latestByCamera.get(activeCamera.id) ?? null : null
+  // Live overlay/card uses this camera's latest analysis, not an older history row that may be from a different frame.
+  const activeDetection = activeCamera ? (liveByCamera[activeCamera.id] || latestByCamera.get(activeCamera.id) || null) : null
   const activeGate = data.gates.find(g => g.id === activeCamera?.gateId)
   const aiConnected = Boolean(health?.ok && health?.ai?.ok)
 
-  const combinedHistory = useMemo(() => detections.slice(0, 10).map(log => {
+  const combinedHistory = useMemo(() => detections.slice(0, 50).map(log => {
     const cam = cameras.find(c => c.id === log.cameraId)
     const idx = cam ? cameras.findIndex(c => c.id === cam.id) : 0
     return { log, camera: cam, role: roleForCamera(cam, idx) }
@@ -468,7 +578,7 @@ export function LiveMonitor() {
     <div className="space-y-5">
       <PageHeader
         title="Live Monitoring"
-        description="Entrance and exit camera monitoring with real AI vehicle detection (RF-DETR). Supports browser USB cameras, HTTP snapshots, RTSP, and image upload testing."
+        description="Entrance and exit camera monitoring with real AI vehicle detection, OCR, and automatic per-passage capture persistence."
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <label className="flex items-center gap-2 rounded-md border border-slate-200 bg-white px-3 py-2 text-xs text-slate-600">
@@ -494,7 +604,7 @@ export function LiveMonitor() {
         <div className="rounded-lg border border-slate-200 bg-white p-4"><p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-500">Current Time</p><p className="mt-1 font-mono text-sm font-semibold text-slate-900">{formatTime(now.toISOString())}</p></div>
         <div className="rounded-lg border border-slate-200 bg-white p-4"><p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-500">Assigned Gate</p><p className="mt-1 text-sm font-semibold text-slate-900">{activeGate?.name || 'Unassigned'}</p><p className="mt-0.5 text-xs text-slate-500">{activeCamera?.name || 'No active camera'}</p></div>
         <div className="rounded-lg border border-slate-200 bg-white p-4"><p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-500">AI Model Status</p><p className={cn('mt-1 text-sm font-semibold', aiConnected ? 'text-emerald-700' : 'text-amber-700')}>{aiConnected ? 'Connected' : 'Not connected'}</p><p className="mt-0.5 truncate text-xs text-slate-500">{health?.ai?.detail || 'Backend not reachable'}</p></div>
-        <div className="rounded-lg border border-slate-200 bg-white p-4"><p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-500">Session Detections</p><p className="mt-1 text-sm font-semibold text-slate-900">{sessionDetectionCount}</p><p className="mt-0.5 text-xs text-slate-500">Temporary testing memory only</p></div>
+        <div className="rounded-lg border border-slate-200 bg-white p-4"><p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-500">Saved Captures</p><p className="mt-1 text-sm font-semibold text-slate-900">{sessionDetectionCount}</p><p className="mt-0.5 text-xs text-slate-500">Persisted in SQLite</p></div>
       </div>
 
       {uploadPreview && (
@@ -505,20 +615,28 @@ export function LiveMonitor() {
                 <CardTitle className="text-base">Uploaded Image Test</CardTitle>
                 <p className="mt-1 text-xs text-slate-500">{uploadPreview.name} · analyzed with current confidence threshold ({Math.round(confidenceThreshold * 100)}%)</p>
               </div>
-              <Badge variant={uploadResult?.boxes?.length ? 'success' : 'secondary'}>{uploadResult?.boxes?.length ?? 0} detection(s)</Badge>
+              <Badge variant={uploadResult?.captureStatus ? 'success' : 'secondary'}>{uploadResult?.captureStatus ? 'Capture saved' : (uploadBusy ? 'Analyzing...' : 'No capture')}</Badge>
             </div>
           </CardHeader>
           <CardContent className="grid gap-4 p-4 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,0.8fr)]">
             <div className="relative overflow-hidden rounded-xl border border-slate-200 bg-slate-950">
               <div ref={uploadContainerRef} className="relative aspect-video min-h-[260px] w-full">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img ref={uploadImgRef} src={uploadPreview.url} alt={uploadPreview.name} className="h-full w-full object-contain bg-slate-950" onLoad={() => setUploadImgTick(t => t + 1)} />
-                {(uploadResult?.boxes?.length || uploadResult?.plate?.boxes?.length) ? (
-                  <div className="pointer-events-none absolute inset-0 z-10">
-                    {(uploadResult?.boxes || []).map((b, i) => <DetectionBoxOverlay key={`v-${i}`} box={b} img={uploadImgRef.current} container={uploadContainerRef.current} tick={uploadImgTick} />)}
-                    {(uploadResult?.plate?.boxes || []).map((b, i) => <DetectionBoxOverlay key={`p-${i}`} box={{ classLabel: b.label || 'Plate', confidence: b.confidence || 0, x: b.x, y: b.y, width: b.width, height: b.height }} img={uploadImgRef.current} container={uploadContainerRef.current} tick={uploadImgTick} color="sky" />)}
-                  </div>
-                ) : null}
+                <img
+                  ref={uploadPreviewRef}
+                  src={uploadPreview.url}
+                  alt={uploadPreview.name}
+                  className="h-full w-full bg-slate-950 object-contain"
+                  onLoad={() => { setUploadImgTick(t => t + 1); setUploadImgNode(uploadImgRef.current) }}
+                />
+                <DetectionOverlay
+                  media={uploadImgNode}
+                  sourceSize={uploadSourceSize}
+                  markers={markersFromEvent(uploadResult)}
+                  tick={uploadImgTick}
+                  showGuide
+                  guideLabel="Plate scanning guide"
+                />
               </div>
             </div>
             <div className="space-y-3">
@@ -532,15 +650,24 @@ export function LiveMonitor() {
                   {uploadBusy ? 'Processing...' : (uploadResult?.plate?.status || 'No Plate Found')}
                 </p>
                 <p className="mt-1 text-sm text-slate-700">Plate Number: <span className="font-mono font-semibold text-slate-900">{uploadResult?.plate?.plateNumber || '—'}</span></p>
-                <p className="mt-1 text-xs text-slate-500">Detection Confidence: {uploadResult?.plate?.detectionConfidence != null ? `${Math.round(uploadResult.plate.detectionConfidence * 100)}%` : (uploadResult?.plate?.boxes?.[0]?.confidence != null ? `${Math.round(uploadResult.plate.boxes[0].confidence * 100)}%` : '—')}</p>
-                <p className="mt-1 text-xs text-slate-500">OCR Confidence: {(uploadResult?.plate?.ocrConfidence ?? uploadResult?.plate?.confidence) != null ? `${Math.round(((uploadResult?.plate?.ocrConfidence ?? uploadResult?.plate?.confidence) as number) * 100)}%` : '—'}</p>
-                {uploadResult?.plate?.croppedImage && (
+                <p className="mt-1 text-xs text-slate-500">Detection Confidence: {(uploadResult?.plateDetectionConfidence ?? uploadResult?.plate?.detectionConfidence) != null ? `${Math.round(Number(uploadResult?.plateDetectionConfidence ?? uploadResult?.plate?.detectionConfidence) * 100)}%` : (uploadResult?.plate?.boxes?.[0]?.confidence != null ? `${Math.round(uploadResult.plate.boxes[0].confidence * 100)}%` : '—')}</p>
+                <p className="mt-1 text-xs text-slate-500">OCR Confidence: {(uploadResult?.ocrConfidence ?? uploadResult?.plate?.ocrConfidence) != null ? `${Math.round(Number(uploadResult?.ocrConfidence ?? uploadResult?.plate?.ocrConfidence) * 100)}%` : '—'}</p>
+                {uploadResult && (
                   <div className="mt-3">
-                    <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Cropped Plate</p>
-                    <img src={uploadResult.plate.croppedImage} alt="Cropped license plate" className="mt-2 h-20 w-auto rounded border border-slate-200 bg-white object-contain" />
+                    <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Captured Plate</p>
+                    <CaptureImage
+                      src={uploadResult.plateImageUrl || uploadResult.plate?.croppedImage}
+                      alt="Cropped license plate"
+                      className="mt-2 h-20 w-40 rounded border border-slate-200 bg-white object-contain"
+                      placeholderClassName="mt-2 h-20 w-40"
+                      fallbackText="Plate image unavailable"
+                    />
+                    {uploadResult.captureStatus && (
+                      <Button variant="outline" size="sm" className="mt-2" onClick={() => setSelectedHistory(uploadResult)}>View full capture details</Button>
+                    )}
                   </div>
                 )}
-                {uploadResult?.plate?.error && <p className="mt-2 text-xs text-rose-700">{uploadResult.plate.error}</p>}
+                {(uploadResult?.plate?.error || uploadResult?.plate?.status === 'Recognition Failed') && <p className="mt-2 text-xs text-rose-700">{uploadResult?.plate?.error || 'Plate text could not be read; the capture was still saved.'}</p>}
               </div>
               <div className="space-y-2">
                 {(uploadResult?.boxes || []).length === 0 && !uploadBusy && <p className="text-sm text-slate-500">No vehicle detections above threshold.</p>}
@@ -569,7 +696,9 @@ export function LiveMonitor() {
       <div className="grid gap-4 lg:grid-cols-2">
         {cameras.map((cam, idx) => {
           const role = roleForCamera(cam, idx)
-          const detection = latestByCamera.get(cam.id)
+          // Only show an overlay for the frame just analyzed, never for a stale history record.
+          const detection = liveByCamera[cam.id] || null
+          const liveSourceSize = liveSourceSizeByCamera[cam.id] || (cam.sourceType === 'usb-browser' ? analyzedFrameSizeByCamera[cam.id] : undefined)
           const isUsb = cam.sourceType === 'usb-browser'
           const stream = usbStreams[cam.id]
           const isOnline = isUsb ? Boolean(stream?.active) : cam.status === 'Online' || Boolean(cam.runtime?.connected)
@@ -640,7 +769,7 @@ export function LiveMonitor() {
                     {isUsb ? (
                       stream ? (
                         <>
-                          <video ref={el => { videoRefs.current[cam.id] = el; if (el && el.srcObject !== stream) el.srcObject = stream }} autoPlay playsInline muted className="h-full w-full bg-slate-950 object-contain" />
+                          <video ref={mediaRefFor(cam.id)} autoPlay playsInline muted className="h-full w-full bg-slate-950 object-contain" />
                           <canvas ref={el => { canvasRefs.current[cam.id] = el }} className="hidden" />
                           {frameLoading[cam.id] && <div className="absolute right-3 top-16 rounded bg-black/60 px-2 py-1 text-[10px] text-white"><RefreshCw className="mr-1 inline h-3 w-3 animate-spin" />Analyzing</div>}
                         </>
@@ -656,9 +785,18 @@ export function LiveMonitor() {
                     ) : hasSource ? (
                       <>
                         {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img ref={el => { imageRefs.current[cam.id] = el }} src={frameSrc} alt={cam.name} className="h-full w-full object-contain bg-slate-950"
+                        <SnapshotImage
+                          imageRef={mediaRefFor(cam.id)}
+                          src={frameSrc}
+                          alt={cam.name}
+                          className="h-full w-full object-contain bg-slate-950"
                           onError={() => setFrameErrors(p => ({ ...p, [cam.id]: 'Unable to load camera snapshot. Check source URL and backend.' }))}
-                          onLoad={() => setFrameErrors(p => ({ ...p, [cam.id]: null }))} />
+                          onLoad={(e) => {
+                            setFrameErrors(p => ({ ...p, [cam.id]: null }))
+                            const img = e.currentTarget
+                            setLiveSourceSizeByCamera(p => p[cam.id] ? p : { ...p, [cam.id]: { width: img.naturalWidth || 0, height: img.naturalHeight || 0 } })
+                          }}
+                        />
                       </>
                     ) : (
                       <div className="absolute inset-0 flex items-center justify-center px-6 text-center">
@@ -685,44 +823,27 @@ export function LiveMonitor() {
                       <div className="rounded-lg bg-black/55 px-3 py-2 text-right text-white backdrop-blur-sm"><p className="font-mono text-[11px]">{formatTime(now.toISOString())}</p></div>
                     </div>
 
-                    {/* Real detection overlay for USB and network cameras */}
-                    {(detection?.boxes?.length || detection?.plate?.boxes?.length) ? (
-                      <div className="pointer-events-none absolute inset-0 z-10">
-                        {(detection?.boxes || []).map((b, i) => (
-                          <DetectionBoxOverlay
-                            key={`v-${i}`}
-                            box={b}
-                            container={containerRefs.current[cam.id]}
-                            media={cam.sourceType === 'usb-browser' ? videoRefs.current[cam.id] : null}
-                            img={cam.sourceType !== 'usb-browser' ? imageRefs.current[cam.id] : null}
-                            sourceSize={cam.sourceType === 'usb-browser' ? analyzedFrameSizeByCamera[cam.id] : undefined}
-                          />
-                        ))}
-                        {(detection?.plate?.boxes || []).map((b, i) => (
-                          <DetectionBoxOverlay
-                            key={`p-${i}`}
-                            box={{ classLabel: b.label || 'Plate', confidence: b.confidence || 0, x: b.x, y: b.y, width: b.width, height: b.height }}
-                            container={containerRefs.current[cam.id]}
-                            media={cam.sourceType === 'usb-browser' ? videoRefs.current[cam.id] : null}
-                            img={cam.sourceType !== 'usb-browser' ? imageRefs.current[cam.id] : null}
-                            sourceSize={cam.sourceType === 'usb-browser' ? analyzedFrameSizeByCamera[cam.id] : undefined}
-                            color="sky"
-                          />
-                        ))}
-                      </div>
-                    ) : null}
+                    {/* Real detection overlay mapped from the analyzed frame into the rendered media rect. */}
+                    <DetectionOverlay
+                      media={mediaNodeByCamera[cam.id] || null}
+                      sourceSize={liveSourceSize}
+                      markers={markersFromEvent(detection)}
+                      showGuide={!frameError}
+                      guideLabel="Plate scanning guide"
+                      className={frameError ? 'hidden' : undefined}
+                    />
 
                     <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 p-3">
                       <div className="ml-auto max-w-[360px] rounded-lg border border-white/10 bg-black/60 p-3 text-white backdrop-blur-sm">
                         <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-300">Latest Detection</p>
                         {detection ? (
                           <div className="mt-2 grid grid-cols-2 gap-2 text-xs">
-                            <div><p className="text-[10px] uppercase tracking-wide text-slate-400">Vehicle</p><p className="mt-0.5 font-medium text-slate-100">{detection.primaryClass || 'Unknown'}</p></div>
+                            <div><p className="text-[10px] uppercase tracking-wide text-slate-400">Vehicle</p><p className="mt-0.5 font-medium text-slate-100">{detection.vehicleType || detection.primaryClass || 'Unknown'}</p></div>
                             <div><p className="text-[10px] uppercase tracking-wide text-slate-400">Confidence</p><p className="mt-0.5 font-mono font-semibold text-slate-100">{detection.confidence != null ? `${Math.round(detection.confidence * 100)}%` : '—'}</p></div>
-                            <div><p className="text-[10px] uppercase tracking-wide text-slate-400">Plate</p><p className="mt-0.5 font-mono font-semibold text-slate-100">{detection.plate?.plateNumber || '—'}</p></div>
-                            <div><p className="text-[10px] uppercase tracking-wide text-slate-400">OCR Status</p><p className="mt-0.5 text-slate-100">{detection.plate?.status || ocrStatusByCamera[cam.id] || 'No Plate Found'}</p></div>
+                            <div><p className="text-[10px] uppercase tracking-wide text-slate-400">Plate</p><p className="mt-0.5 font-mono font-semibold text-slate-100">{detection.plateNumber || detection.plate?.plateNumber || '—'}</p></div>
+                            <div><p className="text-[10px] uppercase tracking-wide text-slate-400">OCR Status</p><p className="mt-0.5 text-slate-100">{detection.ocrStatus || detection.plate?.status || ocrStatusByCamera[cam.id] || 'No Plate Found'}</p></div>
                           </div>
-                        ) : <p className="mt-2 text-[11px] text-slate-400">No detection yet.</p>}
+                        ) : <p className="mt-2 text-[11px] text-slate-400">No live detection for this frame yet.</p>}
                       </div>
                     </div>
                   </div>
@@ -736,22 +857,76 @@ export function LiveMonitor() {
 
       <div className="grid gap-4 xl:grid-cols-[1.1fr_0.9fr]">
         <Card>
-          <CardHeader className="border-b border-slate-100 pb-4"><CardTitle className="text-base">Recent Detection History</CardTitle></CardHeader>
+          <CardHeader className="border-b border-slate-100 pb-4">
+            <CardTitle className="text-base">Recent Detection History</CardTitle>
+            <p className="text-xs text-slate-500">Saved captures from SQLite. Click a record to view full details and images.</p>
+          </CardHeader>
           <CardContent className="p-0">
             <div className="overflow-x-auto">
-              <table className="min-w-full text-sm">
-                <thead className="bg-slate-50 text-left text-[11px] font-semibold uppercase tracking-wide text-slate-500"><tr><th className="px-4 py-3">Time</th><th className="px-4 py-3">Camera</th><th className="px-4 py-3">Vehicle</th><th className="px-4 py-3">Plate</th><th className="px-4 py-3">OCR</th><th className="px-4 py-3">Confidence</th></tr></thead>
+              <table className="min-w-full text-sm" data-detection-history>
+                <thead className="bg-slate-50 text-left text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                  <tr>
+                    <th className="px-4 py-3">Timestamp</th>
+                    <th className="px-4 py-3">Camera</th>
+                    <th className="px-4 py-3">Vehicle</th>
+                    <th className="px-4 py-3">Plate</th>
+                    <th className="px-4 py-3">OCR Status</th>
+                    <th className="px-4 py-3">Confidence</th>
+                    <th className="px-4 py-3">Vehicle Image</th>
+                    <th className="px-4 py-3">Plate Image</th>
+                  </tr>
+                </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {combinedHistory.length === 0 ? <tr><td colSpan={6} className="px-4 py-8 text-center text-sm text-slate-500">No detection results in this testing session.</td></tr> : combinedHistory.map(({ log, camera, role }) => (
-                    <tr key={log.id} className="hover:bg-slate-50/60">
-                      <td className="px-4 py-3 text-slate-600">{fmt(log.timestamp)}</td>
-                      <td className="px-4 py-3"><div className="font-medium text-slate-900">{roleLabel(role)}</div><div className="text-xs text-slate-500">{camera?.name || log.cameraId}</div></td>
-                      <td className="px-4 py-3 text-slate-700">{log.primaryClass || '—'}</td>
-                      <td className="px-4 py-3 font-mono text-slate-800">{log.plate?.plateNumber || '—'}</td>
-                      <td className="px-4 py-3"><Badge variant={log.plate?.status === 'Text Recognized' ? 'success' : log.plate?.status === 'Recognition Failed' ? 'destructive' : 'secondary'}>{log.plate?.status || 'No Plate Found'}</Badge></td>
-                      <td className="px-4 py-3 font-mono text-slate-700">{log.confidence != null ? `${Math.round(log.confidence * 100)}%` : '—'}</td>
-                    </tr>
-                  ))}
+                  {combinedHistory.length === 0 ? (
+                    <tr><td colSpan={8} className="px-4 py-8 text-center text-sm text-slate-500">No saved captures yet. Start detection or upload an image to record the first vehicle passage.</td></tr>
+                  ) : combinedHistory.map(({ log, camera, role }) => {
+                    const cameraLabel = log.cameraName || camera?.name || log.cameraId
+                    const plateNumber = log.plateNumber || log.plate?.plateNumber || null
+                    const ocrStatus = log.ocrStatus || log.plate?.status || 'No Plate Found'
+                    const ocrConfidence = log.ocrConfidence ?? log.plate?.ocrConfidence ?? log.plate?.confidence
+                    return (
+                      <tr
+                        key={log.id}
+                        tabIndex={0}
+                        role="button"
+                        aria-label={`View saved detection ${log.id}`}
+                        onClick={() => setSelectedHistory(log)}
+                        onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); setSelectedHistory(log) } }}
+                        className="cursor-pointer transition-colors hover:bg-blue-50/50 focus-visible:bg-blue-50/60 focus-visible:outline-none"
+                      >
+                        <td className="whitespace-nowrap px-4 py-3 text-slate-600">{fmt(log.timestamp)}</td>
+                        <td className="px-4 py-3">
+                          <div className="font-medium text-slate-900">{cameraLabel}</div>
+                          <div className="text-xs text-slate-500">{log.cameraId} · {log.direction || roleLabel(role)}</div>
+                        </td>
+                        <td className="px-4 py-3 text-slate-700">{log.vehicleType || log.primaryClass || '—'}</td>
+                        <td className="px-4 py-3 font-mono font-semibold text-slate-900">{plateNumber || '—'}</td>
+                        <td className="px-4 py-3"><Badge variant={ocrStatus === 'Text Recognized' || ocrStatus === 'Plate Recognized' ? 'success' : ocrStatus === 'Recognition Failed' ? 'destructive' : 'secondary'}>{ocrStatus}</Badge></td>
+                        <td className="whitespace-nowrap px-4 py-3">
+                          <p className="font-mono text-slate-800">{log.confidence != null ? `${Math.round(log.confidence * 100)}%` : '—'}</p>
+                          <p className="text-[10px] text-slate-500">OCR {ocrConfidence != null ? `${Math.round(Number(ocrConfidence) * 100)}%` : '—'}</p>
+                        </td>
+                        <td className="px-4 py-3">
+                          <CaptureImage
+                            src={log.vehicleImageUrl || log.frameImageUrl}
+                            alt={`Captured vehicle from ${cameraLabel}`}
+                            className="h-12 w-20 rounded border border-slate-200 bg-slate-950 object-cover"
+                            placeholderClassName="h-12 w-20"
+                            fallbackText="No image"
+                          />
+                        </td>
+                        <td className="px-4 py-3">
+                          <CaptureImage
+                            src={log.plateImageUrl || log.plate?.croppedImage}
+                            alt={plateNumber ? `Captured plate ${plateNumber}` : 'Captured plate'}
+                            className="h-12 w-20 rounded border border-slate-200 bg-slate-950 object-contain"
+                            placeholderClassName="h-12 w-20"
+                            fallbackText="No plate"
+                          />
+                        </td>
+                      </tr>
+                    )
+                  })}
                 </tbody>
               </table>
             </div>
@@ -759,168 +934,30 @@ export function LiveMonitor() {
         </Card>
 
         <Card>
-          <CardHeader className="border-b border-slate-100 pb-4"><CardTitle className="text-base">Detection Details</CardTitle></CardHeader>
+          <CardHeader className="border-b border-slate-100 pb-4"><CardTitle className="text-base">Live Detection Details</CardTitle></CardHeader>
           <CardContent className="space-y-4 p-4">
-            {!aiConnected && <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800"><AlertCircle className="mt-0.5 h-4 w-4 shrink-0" /><div><p className="font-medium">AI backend not fully connected</p><p className="mt-0.5">{health?.ai?.detail || 'Start the API server and configure ROBOFLOW_API_KEY.'}</p></div></div>}
-            <div className="grid grid-cols-2 gap-3 text-sm">
-              <div><p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Selected Camera</p><p className="mt-1 font-medium text-slate-900">{activeCamera?.name || '—'}</p></div>
-              <div><p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Camera Source</p><p className="mt-1 font-medium text-slate-900">{activeCamera ? roleLabel(roleForCamera(activeCamera, cameras.findIndex(c => c.id === activeCamera.id))) : '—'}</p></div>
-              <div><p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Vehicle Type</p><p className="mt-1 font-medium text-slate-900">{activeDetection?.primaryClass || '—'}</p></div>
-              <div><p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Vehicle Confidence</p><p className="mt-1 font-mono font-medium text-slate-900">{activeDetection?.confidence != null ? `${Math.round(activeDetection.confidence * 100)}%` : '—'}</p></div>
-              <div><p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Plate Number</p><p className="mt-1 font-mono font-medium text-slate-900">{activeDetection?.plate?.plateNumber || '—'}</p></div>
-              <div><p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Plate Detection Confidence</p><p className="mt-1 font-mono font-medium text-slate-900">{(activeDetection?.plate?.detectionConfidence ?? activeDetection?.plate?.boxes?.[0]?.confidence) != null ? `${Math.round((((activeDetection?.plate?.detectionConfidence ?? activeDetection?.plate?.boxes?.[0]?.confidence) as number)) * 100)}%` : '—'}</p></div>
-              <div><p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">OCR Confidence</p><p className="mt-1 font-mono font-medium text-slate-900">{(activeDetection?.plate?.ocrConfidence ?? activeDetection?.plate?.confidence) != null ? `${Math.round((((activeDetection?.plate?.ocrConfidence ?? activeDetection?.plate?.confidence) as number)) * 100)}%` : '—'}</p></div>
-              <div><p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">OCR Status</p><p className="mt-1"><Badge variant={activeDetection?.plate?.status === 'Text Recognized' ? 'success' : activeDetection?.plate?.status === 'Recognition Failed' ? 'destructive' : 'secondary'}>{activeDetection?.plate?.status || (activeCamera ? ocrStatusByCamera[activeCamera.id] || 'No Plate Found' : 'No Plate Found')}</Badge></p></div>
-              {activeDetection?.plate?.croppedImage && <div className="col-span-2"><p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Cropped Plate</p><img src={activeDetection.plate.croppedImage} alt="Cropped license plate" className="mt-2 h-20 w-auto rounded border border-slate-200 bg-white object-contain" /></div>}
-              <div><p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Timestamp</p><p className="mt-1 font-medium text-slate-900">{fmt(activeDetection?.timestamp)}</p></div>
-              <div className="col-span-2"><p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Result</p><p className="mt-1 text-sm text-slate-700">{activeDetection?.reason || 'No real detection result selected.'}</p></div>
-              {activeDetection?.plate?.error && <div className="col-span-2"><p className="text-[11px] font-semibold uppercase tracking-wide text-rose-600">OCR Error</p><p className="mt-1 text-sm text-rose-700">{activeDetection.plate.error}</p></div>}
-            </div>
-            <p className="text-[11px] leading-5 text-slate-500">Testing mode: detection results are kept only in memory and are cleared on refresh/restart. Gate opening still requires authorization and safety sensor checks.</p>
+            {!aiConnected && <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800"><AlertCircle className="mt-0.5 h-4 w-4 shrink-0" /><div><p className="font-medium">AI backend not fully connected</p><p className="mt-0.5">{health?.ai?.detail || 'Start the API server and configure the local YOLO/PaddleOCR stack or Roboflow key.'}</p></div></div>}
+            {activeDetection
+              ? <DetectionDetails event={activeDetection} />
+              : <p className="rounded-lg border border-dashed border-slate-200 bg-slate-50 px-4 py-8 text-center text-sm text-slate-500">No live detection yet for {activeCamera?.name || 'this camera'}. Run a detection or upload an image; saved captures remain available in history.</p>}
+            <p className="text-[11px] leading-5 text-slate-500">Each vehicle passage is captured once and saved automatically to SQLite with its vehicle and plate images. Click a history row above to inspect any saved capture. Gate opening still requires authorization and safety sensor checks.</p>
           </CardContent>
         </Card>
       </div>
-    </div>
-  )
-}
 
-type OverlayRect = { left: number; top: number; width: number; height: number }
-type SourceSize = { width: number; height: number }
-
-// Maps a detection box from source-image coordinates into the rendered media box.
-// Supports object-contain letterboxing so overlays align with the visible video/image.
-function mapBoxToRenderedRect(args: {
-  box: { x: number; y: number; width: number; height: number }
-  sourceWidth: number
-  sourceHeight: number
-  containerWidth: number
-  containerHeight: number
-  objectFit?: 'contain' | 'cover'
-}): OverlayRect | null {
-  const { box, sourceWidth, sourceHeight, containerWidth, containerHeight, objectFit = 'contain' } = args
-  if (box.width <= 0 || box.height <= 0) return null
-  if (sourceWidth <= 0 || sourceHeight <= 0 || containerWidth <= 0 || containerHeight <= 0) return null
-
-  const scale = objectFit === 'cover'
-    ? Math.max(containerWidth / sourceWidth, containerHeight / sourceHeight)
-    : Math.min(containerWidth / sourceWidth, containerHeight / sourceHeight)
-
-  const displayWidth = sourceWidth * scale
-  const displayHeight = sourceHeight * scale
-  const offsetX = (containerWidth - displayWidth) / 2
-  const offsetY = (containerHeight - displayHeight) / 2
-
-  return {
-    left: offsetX + (box.x / sourceWidth) * displayWidth,
-    top: offsetY + (box.y / sourceHeight) * displayHeight,
-    width: (box.width / sourceWidth) * displayWidth,
-    height: (box.height / sourceHeight) * displayHeight,
-  }
-}
-
-function useElementRect(element: HTMLElement | null) {
-  const [rect, setRect] = useState({ width: 0, height: 0 })
-
-  useEffect(() => {
-    if (!element) {
-      setRect({ width: 0, height: 0 })
-      return
-    }
-
-    const update = () => {
-      const next = { width: element.clientWidth, height: element.clientHeight }
-      setRect(prev => (prev.width === next.width && prev.height === next.height ? prev : next))
-    }
-
-    update()
-    const observer = new ResizeObserver(() => update())
-    observer.observe(element)
-    window.addEventListener('resize', update)
-    return () => {
-      observer.disconnect()
-      window.removeEventListener('resize', update)
-    }
-  }, [element])
-
-  return rect
-}
-
-function DetectionBoxOverlay({
-  box,
-  container,
-  media,
-  img,
-  sourceSize,
-  color = 'emerald',
-  tick,
-}: {
-  box: DetectionBox
-  container: HTMLDivElement | null
-  media?: HTMLVideoElement | null
-  img?: HTMLImageElement | null
-  sourceSize?: SourceSize
-  color?: 'emerald' | 'sky'
-  tick?: number
-}) {
-  const containerRect = useElementRect(container)
-  const [mediaSize, setMediaSize] = useState<SourceSize>({ width: 0, height: 0 })
-
-  useEffect(() => {
-    const video = media ?? null
-    const image = img ?? null
-
-    const read = () => {
-      if (video) {
-        setMediaSize({ width: video.videoWidth || 0, height: video.videoHeight || 0 })
-        return
-      }
-      if (image) {
-        setMediaSize({ width: image.naturalWidth || 0, height: image.naturalHeight || 0 })
-        return
-      }
-      setMediaSize({ width: 0, height: 0 })
-    }
-
-    read()
-    video?.addEventListener('loadedmetadata', read)
-    video?.addEventListener('resize', read)
-    image?.addEventListener('load', read)
-    return () => {
-      video?.removeEventListener('loadedmetadata', read)
-      video?.removeEventListener('resize', read)
-      image?.removeEventListener('load', read)
-    }
-  }, [media, img, tick])
-
-  // Prefer the exact analyzed frame size (USB downscaled capture) to avoid source-space mismatch.
-  const resolvedSource = sourceSize?.width && sourceSize?.height ? sourceSize : mediaSize
-  const rect = mapBoxToRenderedRect({
-    box,
-    sourceWidth: resolvedSource.width,
-    sourceHeight: resolvedSource.height,
-    containerWidth: containerRect.width,
-    containerHeight: containerRect.height,
-    objectFit: 'contain',
-  })
-
-  if (!rect) return null
-
-  // Quick debug for alignment checks. Remove after verification if noisy.
-  if (typeof window !== 'undefined' && (window as any).__GATEGUARD_DEBUG_BOXES__) {
-    console.debug('[GateGuard bbox]', {
-      label: box.classLabel,
-      raw: { x: box.x, y: box.y, width: box.width, height: box.height },
-      source: resolvedSource,
-      container: containerRect,
-      rendered: rect,
-    })
-  }
-
-  const border = color === 'sky' ? 'border-sky-400/90' : 'border-emerald-400/90'
-  const text = color === 'sky' ? 'text-sky-200' : 'text-emerald-200'
-  return (
-    <div className={cn('absolute rounded-sm border-2', border)} style={{ left: `${rect.left}px`, top: `${rect.top}px`, width: `${rect.width}px`, height: `${rect.height}px` }}>
-      <span className={cn('absolute -top-6 left-0 whitespace-nowrap rounded bg-black/70 px-2 py-0.5 text-[10px] font-semibold', text)}>{box.classLabel} {Math.round(box.confidence * 100)}%</span>
+      <Dialog open={Boolean(selectedHistory)} onOpenChange={(open) => { if (!open) setSelectedHistory(null) }}>
+        {selectedHistory && (
+          <DialogContent
+            title="Detection Record"
+            description={`${selectedHistory.cameraName || selectedHistory.cameraId} · ${fmt(selectedHistory.timestamp)} · ${selectedHistory.id}`}
+            className="max-w-3xl"
+          >
+            <div className="p-4 sm:p-6">
+              <DetectionDetails event={selectedHistory} />
+            </div>
+          </DialogContent>
+        )}
+      </Dialog>
     </div>
   )
 }

@@ -1,9 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Maximize2, Minimize2, RefreshCw, VideoOff, WifiOff, AlertCircle } from 'lucide-react'
 import { useApp } from '@/context/AppContext'
 import { Button } from '@/components/ui/Button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card'
 import { Select } from '@/components/ui/Field'
+import { SnapshotImage } from '@/components/shared/SnapshotImage'
+import { DetectionOverlay, markersFromEvent } from '@/components/shared/DetectionOverlay'
 import { cn } from '@/lib/utils'
 import { detectionApi, type DetectionEvent } from '@/services/detectionApi'
 import { useDetectionFeed } from '@/hooks/useDetectionFeed'
@@ -39,8 +41,8 @@ export function LiveCameraMonitor() {
   const [frameError, setFrameError] = useState<string | null>(null)
   const [frameLoaded, setFrameLoaded] = useState(false)
   const [imgSize, setImgSize] = useState<{ w: number; h: number } | null>(null)
+  const [imgNode, setImgNode] = useState<HTMLImageElement | null>(null)
   const containerRef = useRef<HTMLDivElement | null>(null)
-  const imgRef = useRef<HTMLImageElement | null>(null)
 
   const cameras = useMemo(() => {
     // Prefer backend camera records; fall back to mock cameras for display.
@@ -104,27 +106,17 @@ export function LiveCameraMonitor() {
     } catch { /* ignore */ }
   }
 
-  // For object-detection boxes (pixel coords), scale to displayed image.
-  const renderBoxes = () => {
-    if (!latestDetection?.boxes?.length || !imgRef.current) return null
-    const img = imgRef.current
-    const nw = img.naturalWidth || imgSize?.w || 0
-    const nh = img.naturalHeight || imgSize?.h || 0
-    if (!nw || !nh) return null
-    return latestDetection.boxes.filter(b => b.width > 0 && b.height > 0).map((b, i) => {
-      const left = (b.x / nw) * 100
-      const top = (b.y / nh) * 100
-      const width = (b.width / nw) * 100
-      const height = (b.height / nh) * 100
-      return (
-        <div key={i} className="absolute rounded-sm border-2 border-emerald-400/90" style={{ left: `${left}%`, top: `${top}%`, width: `${width}%`, height: `${height}%` }}>
-          <span className="absolute -top-6 left-0 whitespace-nowrap rounded bg-black/70 px-2 py-0.5 text-[10px] font-semibold text-emerald-200">
-            {b.classLabel} {Math.round(b.confidence * 100)}%
-          </span>
-        </div>
-      )
-    })
-  }
+  const imgRefCallback = useCallback((node: HTMLImageElement | null) => {
+    setImgNode(prev => (prev === node ? prev : node))
+  }, [])
+
+  const overlaySourceSize = useMemo(() => {
+    if (latestDetection?.frameWidth && latestDetection?.frameHeight) {
+      return { width: latestDetection.frameWidth, height: latestDetection.frameHeight }
+    }
+    if (imgSize?.w && imgSize?.h) return { width: imgSize.w, height: imgSize.h }
+    return undefined
+  }, [latestDetection, imgSize])
 
   return (
     <Card className="overflow-hidden">
@@ -172,14 +164,22 @@ export function LiveCameraMonitor() {
               </div>
             ) : hasSource ? (
               <>
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  ref={imgRef}
+                <SnapshotImage
+                  imageRef={imgRefCallback}
                   src={frameSrc}
                   alt={camera?.name || 'Camera feed'}
-                  className={cn('h-full w-full object-contain bg-slate-950', !frameLoaded && 'opacity-0')}
-                  onLoad={(e) => { setFrameLoaded(true); setFrameError(null); const t = e.currentTarget; setImgSize({ w: t.naturalWidth, h: t.naturalHeight }); }}
-                  onError={() => { setFrameLoaded(false); setFrameError('Unable to load camera snapshot. Check camera source URL / backend connection.'); }}
+                  className="h-full w-full object-contain bg-slate-950"
+                  onLoad={(e) => {
+                    setFrameLoaded(true)
+                    setFrameError(null)
+                    const t = e.currentTarget
+                    setImgSize({ w: t.naturalWidth, h: t.naturalHeight })
+                    setImgNode(t)
+                  }}
+                  onError={() => {
+                    setFrameLoaded(false)
+                    setFrameError('Unable to load camera snapshot. Check camera source URL / backend connection.')
+                  }}
                 />
                 {!frameLoaded && !frameError && (
                   <div className="absolute inset-0 flex items-center justify-center text-slate-300 text-sm">
@@ -220,11 +220,15 @@ export function LiveCameraMonitor() {
               </div>
             </div>
 
-            {/* Real detection boxes */}
-            {frameLoaded && !frameError && (
-              <div className="pointer-events-none absolute inset-0 z-10">
-                <div className="absolute inset-0">{renderBoxes()}</div>
-              </div>
+            {/* Aligned detection boxes + centered scanning guide on the actual rendered feed. */}
+            {!usbManaged && hasSource && frameLoaded && !frameError && (
+              <DetectionOverlay
+                media={imgNode}
+                sourceSize={overlaySourceSize}
+                markers={markersFromEvent(latestDetection)}
+                showGuide
+                guideLabel="Plate scanning guide"
+              />
             )}
 
             {/* Detection info panel */}

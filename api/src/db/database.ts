@@ -111,7 +111,49 @@ CREATE TABLE IF NOT EXISTS gates (
 );
 `);
 
+export function getDb() { return db; }
+
 function nowIso() { return new Date().toISOString(); }
+
+function ensureColumn(table: string, column: string, definition: string) {
+  const columns = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
+  if (!columns.some((c) => c.name === column)) {
+    db.exec(`ALTER TABLE ${table} ADD COLUMN ${definition}`);
+  }
+}
+
+// Additive initialization for existing databases. Keeps old session rows intact.
+function initializeDetectionCaptureSchema() {
+  ensureColumn('detection_events', 'camera_name', 'camera_name TEXT');
+  ensureColumn('detection_events', 'direction', 'direction TEXT');
+  ensureColumn('detection_events', 'vehicle_type', 'vehicle_type TEXT');
+  ensureColumn('detection_events', 'vehicle_color', 'vehicle_color TEXT');
+  ensureColumn('detection_events', 'plate_number', 'plate_number TEXT');
+  ensureColumn('detection_events', 'plate_number_normalized', 'plate_number_normalized TEXT');
+  ensureColumn('detection_events', 'ocr_status', 'ocr_status TEXT');
+  ensureColumn('detection_events', 'plate_detection_confidence', 'plate_detection_confidence REAL');
+  ensureColumn('detection_events', 'ocr_confidence', 'ocr_confidence REAL');
+  ensureColumn('detection_events', 'vehicle_image_path', 'vehicle_image_path TEXT');
+  ensureColumn('detection_events', 'plate_image_path', 'plate_image_path TEXT');
+  ensureColumn('detection_events', 'track_id', 'track_id TEXT');
+  ensureColumn('detection_events', 'source', 'source TEXT');
+  ensureColumn('detection_events', 'image_width', 'image_width INTEGER');
+  ensureColumn('detection_events', 'image_height', 'image_height INTEGER');
+  ensureColumn('detection_events', 'capture_status', 'capture_status TEXT');
+  ensureColumn('detection_events', 'updated_at', 'updated_at TEXT');
+
+  db.exec(`
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_detection_events_track_unique
+      ON detection_events(camera_id, track_id)
+      WHERE track_id IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS idx_detection_events_plate
+      ON detection_events(plate_number_normalized, timestamp DESC);
+    CREATE INDEX IF NOT EXISTS idx_detection_events_camera_ts
+      ON detection_events(camera_id, timestamp DESC);
+  `);
+}
+
+initializeDetectionCaptureSchema();
 
 export function seedIfEmpty() {
   const count = (db.prepare('SELECT COUNT(*) as c FROM cameras').get() as { c: number }).c;

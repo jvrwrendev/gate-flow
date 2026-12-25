@@ -39,6 +39,14 @@ export const env = {
   duplicateWindowSeconds: Math.max(1, num('DETECTION_DUPLICATE_WINDOW_SECONDS', 15)),
   cameraFrameSampleMs: Math.max(500, num('CAMERA_FRAME_SAMPLE_MS', 1500)),
   ffmpegPath: process.env.FFMPEG_PATH || 'ffmpeg',
+  // Persistent capture storage (relative paths are resolved from the API cwd).
+  captureStorageDir: (process.env.CAPTURE_STORAGE_DIR || './data/captures').trim(),
+  // Passage tracking: wait for a vehicle to be absent before allowing a new passage.
+  trackExitMs: Math.max(1000, num('TRACK_EXIT_MS', 3500)),
+  trackCooldownMs: Math.max(0, num('TRACK_COOLDOWN_MS', 1200)),
+  trackMatchThreshold: Math.min(1, Math.max(0.2, num('TRACK_MATCH_THRESHOLD', 0.55))),
+  trackMaxActive: Math.max(1, Math.floor(num('TRACK_MAX_ACTIVE', 8))),
+  trackConfirmationFrames: Math.max(1, Math.floor(num('TRACK_CONFIRMATION_FRAMES', 1))),
 };
 
 export type ConfigIssue = {

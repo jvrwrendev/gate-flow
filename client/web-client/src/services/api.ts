@@ -26,9 +26,23 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   return data as T;
 }
 
+async function requestBlob(pathOrUrl: string): Promise<Blob> {
+  const headers = new Headers();
+  if (TOKEN) headers.set('Authorization', `Bearer ${TOKEN}`);
+  const url = /^https?:\/\//i.test(pathOrUrl) ? pathOrUrl : `${BASE}${pathOrUrl}`;
+  const res = await fetch(url, { headers });
+  if (!res.ok) {
+    let detail = '';
+    try { detail = await res.text(); } catch { /* ignore */ }
+    throw new ApiError(res.status, detail || `Request failed (${res.status})`, null);
+  }
+  return res.blob();
+}
+
 export const api = {
   get: <T>(path: string) => request<T>(path),
   post: <T>(path: string, body?: unknown) => request<T>(path, { method: 'POST', body: body === undefined ? undefined : JSON.stringify(body) }),
   put: <T>(path: string, body?: unknown) => request<T>(path, { method: 'PUT', body: body === undefined ? undefined : JSON.stringify(body) }),
+  getBlob: (path: string) => requestBlob(path),
   baseUrl: BASE,
 };

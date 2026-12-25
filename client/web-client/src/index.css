@@ -116,3 +116,29 @@ body,
   height: 0;
   background: transparent;
 }
+
+@keyframes gateguard-scan {
+  0% {
+    top: 10%;
+    opacity: 0.35;
+  }
+  50% {
+    top: 88%;
+    opacity: 1;
+  }
+  100% {
+    top: 10%;
+    opacity: 0.35;
+  }
+}
+
+.gateguard-scanline {
+  animation: gateguard-scan 2.6s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gateguard-scanline {
+    animation: none;
+    top: 50%;
+  }
+}

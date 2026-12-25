@@ -4,13 +4,15 @@ import { assertRoboflowStartupConfig, env, roboflowComponentStatus } from './con
 import { db, seedIfEmpty, getSetting, setSetting } from './db/database.ts';
 import { sendJson, sendBuffer, readJsonBody, getAuthToken } from './utils/http.ts';
 import { getInferenceProvider } from './services/inference/index.ts';
-import { clearSessionDetections, detectFromImage, getDetectionEvent, getSessionDetectionCount, listDetectionEvents } from './services/detection/VehicleDetectionService.ts';
+import { clearSessionDetections, detectFromImage, getDetectionEvent, getSessionDetectionCount, inferCameraDirection, listDetectionEvents } from './services/detection/VehicleDetectionService.ts';
+import { ensureCaptureStorage, readCaptureImage } from './services/detection/CaptureStorageService.ts';
 import { listCameras, getCamera, updateCamera, captureCameraFrame, getCameraRuntimeStatus } from './services/camera/CameraFrameService.ts';
 import { evaluateGateAction, applyGateAction, setGateSafety, listGateEvents } from './services/gate/GateDecisionService.ts';
 import { startCameraPolling } from './services/camera/CameraPollingService.ts';
 
 assertRoboflowStartupConfig();
 seedIfEmpty();
+ensureCaptureStorage();
 
 const API_ACCESS_TOKEN = process.env.API_ACCESS_TOKEN || '';
 
@@ -80,6 +82,25 @@ async function handler(req: http.IncomingMessage, res: http.ServerResponse) {
 
     if (pathname.startsWith('/api/') && !requireAuth(req)) {
       return sendJson(res, 401, { error: 'Unauthorized' });
+    }
+
+    // Persisted capture images (authenticated; only files referenced by a saved detection row are served).
+    const imageMatch = pathname.match(/^\/api\/detections\/([^/]+)\/image\/(frame|vehicle|plate)$/);
+    if (imageMatch && method === 'GET') {
+      let imageId = '';
+      try { imageId = decodeURIComponent(imageMatch[1]); } catch { return notFound(res); }
+      const kind = imageMatch[2];
+      const event = getDetectionEvent(imageId);
+      if (!event) return notFound(res);
+      const relativePath = kind === 'frame'
+        ? event.snapshotPath
+        : kind === 'vehicle'
+          ? event.vehicleImagePath
+          : event.plateImagePath;
+      if (!relativePath) return sendJson(res, 404, { error: 'Capture image not available' });
+      const image = await readCaptureImage(relativePath);
+      if (!image) return sendJson(res, 404, { error: 'Capture image not found' });
+      return sendBuffer(res, 200, image.buffer, image.mimeType);
     }
 
     // Models / AI status
@@ -160,7 +181,9 @@ async function handler(req: http.IncomingMessage, res: http.ServerResponse) {
       const { buffer, mimeType } = await captureCameraFrame(camId);
       const result = await detectFromImage({
         cameraId: cam.id,
+        cameraName: cam.name,
         gateId: cam.gate_id,
+        direction: inferCameraDirection(cam, cam.gate_id),
         imageBase64: buffer.toString('base64'),
         mimeType,
         source: 'camera',
@@ -176,25 +199,36 @@ async function handler(req: http.IncomingMessage, res: http.ServerResponse) {
         ocr: result.ocr,
         status: result.status,
         event: result.event,
+        capture: result.capture,
+        captures: result.captures,
+        tracking: result.tracking,
+        frameWidth: result.frameWidth,
+        frameHeight: result.frameHeight,
+        ...(result.persistenceError ? { persistenceError: result.persistenceError } : {}),
         sessionDetectionCount: getSessionDetectionCount(),
       });
     }
 
-    // Detections (testing mode: in-memory only, no DB persistence)
+    // Detection history is persisted in SQLite; runtime state is separate from saved captures.
     if (method === 'GET' && pathname === '/api/detections') {
       const limit = Number(url.searchParams.get('limit') || '50');
       const cameraId = url.searchParams.get('cameraId') || undefined;
       return sendJson(res, 200, { detections: listDetectionEvents(limit, cameraId), totalDetections: getSessionDetectionCount() });
     }
     if ((method === 'DELETE' || method === 'POST') && (pathname === '/api/detections/session' || pathname === '/api/detections/clear')) {
+      // Clear only the live preview/tracker state. Saved detection history and image files are kept.
       clearSessionDetections();
-      return sendJson(res, 200, { success: true, cleared: true, totalDetections: 0 });
+      return sendJson(res, 200, { success: true, cleared: true, runtimeCleared: true, totalDetections: getSessionDetectionCount() });
     }
     if (method === 'POST' && pathname === '/api/detections/analyze') {
       const body = await readJsonBody<any>(req, 12 * 1024 * 1024);
       const cameraId = String(body.cameraId || 'CAM-01');
       const cam = getCamera(cameraId);
       const gateId = String(body.gateId || cam?.gate_id || 'GT-01');
+      const cameraName = typeof body.cameraName === 'string' && body.cameraName.trim() ? body.cameraName.trim() : cam?.name;
+      const direction = body.direction === 'EXIT' || body.direction === 'ENTRY'
+        ? body.direction
+        : inferCameraDirection(cam ? cam : { id: cameraId, name: cameraName }, gateId);
       const imageBase64 = String(body.imageBase64 || '').trim();
       const mimeType = String(body.mimeType || 'image/jpeg').trim() || 'image/jpeg';
       if (!imageBase64) return sendJson(res, 400, { success: false, error: 'imageBase64 is required' });
@@ -204,11 +238,15 @@ async function handler(req: http.IncomingMessage, res: http.ServerResponse) {
 
       const result = await detectFromImage({
         cameraId,
+        cameraName,
         gateId,
+        direction,
         imageBase64,
         mimeType,
         source: body.source === 'upload' ? 'upload' : body.source === 'camera' ? 'camera' : 'manual',
         confidenceThreshold: typeof body.confidenceThreshold === 'number' ? body.confidenceThreshold : undefined,
+        imageWidth: typeof body.imageWidth === 'number' ? body.imageWidth : undefined,
+        imageHeight: typeof body.imageHeight === 'number' ? body.imageHeight : undefined,
       });
 
       return sendJson(res, 200, {
@@ -221,8 +259,13 @@ async function handler(req: http.IncomingMessage, res: http.ServerResponse) {
         detection: result.detection,
         ocr: result.ocr,
         status: result.status,
-        // Extra fields for existing UI/testing session.
         event: result.event,
+        capture: result.capture,
+        captures: result.captures,
+        tracking: result.tracking,
+        frameWidth: result.frameWidth,
+        frameHeight: result.frameHeight,
+        ...(result.persistenceError ? { persistenceError: result.persistenceError } : {}),
         sessionDetectionCount: getSessionDetectionCount(),
       });
     }
