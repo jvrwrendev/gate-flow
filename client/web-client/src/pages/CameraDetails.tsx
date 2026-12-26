@@ -9,6 +9,13 @@ import { PageHeader } from '@/components/shared/PageHeader'
 import { CameraPlaceholder } from '@/components/shared/VehicleImage'
 import { DetailField, DetailGrid, DetailSection } from '@/components/shared/DetailField'
 
+function formatDate(value?: string) {
+  if (!value) return '—'
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return '—'
+  return date.toLocaleString('en-PH', { timeZone: 'Asia/Manila', month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' })
+}
+
 export function CameraDetails() {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
@@ -19,7 +26,7 @@ export function CameraDetails() {
     return (
       <div className="space-y-5">
         <PageHeader title="Camera Not Found" description="The requested camera could not be found." actions={<Button variant="outline" onClick={() => navigate('/cameras')}><ArrowLeft className="h-4 w-4" />Back to Cameras</Button>} />
-        <Card><CardContent className="py-10 text-center text-sm text-slate-500">This camera may have been removed or the link is invalid.</CardContent></Card>
+        <Card><CardContent className="py-10 text-center text-sm text-slate-500">This camera may not be loaded from the API or the link is invalid.</CardContent></Card>
       </div>
     )
   }
@@ -39,7 +46,7 @@ export function CameraDetails() {
 
       <div className="space-y-5">
         <Card>
-          <CardHeader><CardTitle>Live Preview</CardTitle></CardHeader>
+          <CardHeader><CardTitle>Camera Preview</CardTitle></CardHeader>
           <CardContent>
             <CameraPlaceholder title={camera.name} online={camera.status === 'Online'} className="aspect-video w-full" />
           </CardContent>
@@ -52,14 +59,14 @@ export function CameraDetails() {
               <DetailGrid>
                 <DetailField label="Camera ID" value={camera.id} mono />
                 <DetailField label="Name" value={camera.name} />
-                <DetailField label="Location" value={camera.location} />
-                <DetailField label="Model" value={camera.model} />
-                <DetailField label="Type" value={camera.type} />
-                <DetailField label="Protocol" value={camera.protocol} />
-                <DetailField label="Assigned Gate" value={camera.gateId} />
-                <DetailField label="IP Address" value={camera.ipAddress} mono />
-                <DetailField label="Status" value={<Badge value={camera.status} />} />
-                <DetailField label="Last Connection" value={new Date(camera.lastConnection).toLocaleString('en-PH', { timeZone: 'Asia/Manila' })} />
+                <DetailField label="Location" value={camera.location || '—'} />
+                <DetailField label="Assigned Gate" value={camera.gateId || '—'} />
+                <DetailField label="Source Type" value={camera.sourceType || '—'} />
+                <DetailField label="Source URL" value={camera.sourceUrl || '—'} />
+                <DetailField label="Configured State" value={<Badge value={camera.enabled ? 'Active' : 'Inactive'} />} />
+                <DetailField label="Runtime Status" value={<Badge value={camera.status} />} />
+                <DetailField label="Last Connection" value={formatDate(camera.lastConnection)} />
+                <DetailField label="Last Error" value={camera.lastError || '—'} />
               </DetailGrid>
             </DetailSection>
           </CardContent>

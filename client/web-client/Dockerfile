@@ -11,8 +11,12 @@ COPY client/web-client/ ./
 # Vite env vars are baked at build time. Use a host-accessible API URL (not a Docker-internal hostname).
 ARG VITE_API_BASE_URL=http://localhost:4000
 ARG VITE_API_TOKEN=
+ARG VITE_SUPABASE_URL=
+ARG VITE_SUPABASE_PUBLISHABLE_KEY=
 ENV VITE_API_BASE_URL=${VITE_API_BASE_URL} \
-    VITE_API_TOKEN=${VITE_API_TOKEN}
+    VITE_API_TOKEN=${VITE_API_TOKEN} \
+    VITE_SUPABASE_URL=${VITE_SUPABASE_URL} \
+    VITE_SUPABASE_PUBLISHABLE_KEY=${VITE_SUPABASE_PUBLISHABLE_KEY}
 
 RUN npm run build
 

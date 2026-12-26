@@ -90,7 +90,7 @@ export interface VisitorApplication {
 export type GateSafetySensorStatus = 'Clear' | 'Vehicle Detected' | 'Fault'
 
 export interface Gate {
-  id: string; name: string; location: string; cameraId: string; controllerId: string
+  id: string; name: string; location: string; cameraId: string; controllerId?: string
   status: 'Online' | 'Offline'; barrier: 'OPEN' | 'CLOSED'; mode: 'AUTOMATIC' | 'MANUAL'
   entriesToday: number; lastActivity: string
   vehiclePresenceDetected: boolean
@@ -98,9 +98,9 @@ export interface Gate {
   lastSensorUpdate: string
 }
 export interface Camera {
-  id: string; name: string; location: string; model: string; type: 'Bullet' | 'PTZ' | 'Dome'
-  status: 'Online' | 'Offline'; gateId: string; protocol: 'RTSP' | 'ONVIF'; lastConnection: string
-  ipAddress: string
+  id: string; name: string; location: string; gateId: string
+  sourceType: string; sourceUrl: string; enabled: boolean
+  status: 'Online' | 'Offline'; lastConnection: string; lastError?: string | null
 }
 export interface AccessRule {
   id: string; name: string; vehicleId: string; gateId: string; days: string[]
@@ -112,8 +112,9 @@ export interface RecognitionLog {
 }
 export interface AIModel {
   id: string; category: 'Vehicle Detection' | 'License Plate Recognition' | 'Vehicle Classification' | 'Vehicle Color Recognition'
-  name: string; version: string; status: 'Active' | 'Inactive'; accuracy: number
+  name: string; version: string; status: 'Active' | 'Inactive'; accuracy: number | null
   lastUpdated: string; size: string; description: string; metricLabel: string
+  provider?: string; workspace?: string | null; supportedClasses?: string | null
 }
 export interface Incident {
   id: string; type: string; severity: 'Critical' | 'High' | 'Medium' | 'Low'

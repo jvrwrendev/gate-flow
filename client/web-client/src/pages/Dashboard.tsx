@@ -7,11 +7,63 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card'
 import { MetricCard } from '@/components/shared/MetricCard'
 import { LiveCameraMonitor } from '@/components/dashboard/LiveCameraMonitor'
 import { BarrierGateSimulator } from '@/components/dashboard/BarrierGateSimulator'
-import { trafficData, typeData, weeklyData } from '@/data/mock'
+import type { RecognitionLog, VehicleType } from '@/types'
+
+const TYPE_COLORS = ['#2563eb', '#4f7fee', '#7699e8', '#53a2b8', '#65a98a', '#d3a448', '#a78b71', '#9aa5b5']
+
+function buildTrafficData(logs: RecognitionLog[]) {
+  const now = new Date()
+  const todayLogs = logs.filter(log => {
+    const ts = new Date(log.timestamp)
+    return !Number.isNaN(ts.getTime()) && ts.toDateString() === now.toDateString()
+  })
+  return Array.from({ length: 8 }, (_, index) => {
+    const hour = 6 + index * 2
+    const label = hour === 12 ? '12 PM' : hour > 12 ? `${hour - 12} PM` : `${hour} AM`
+    const entries = todayLogs.filter(log => {
+      const h = new Date(log.timestamp).getHours()
+      return h >= hour && h < hour + 2
+    }).length
+    return { time: label, entries, exits: 0 }
+  })
+}
+
+function buildWeeklyData(logs: RecognitionLog[]) {
+  const now = new Date()
+  return Array.from({ length: 7 }, (_, index) => {
+    const day = new Date(now)
+    day.setDate(now.getDate() - (6 - index))
+    const dayKey = day.toDateString()
+    const dayLogs = logs.filter(log => new Date(log.timestamp).toDateString() === dayKey)
+    return {
+      day: day.toLocaleDateString('en-US', { weekday: 'short' }),
+      authorized: dayLogs.filter(log => log.decision === 'AUTHORIZED').length,
+      denied: dayLogs.filter(log => log.decision === 'DENIED').length,
+    }
+  })
+}
+
+function buildTypeData(vehicles: Array<{ type: VehicleType }>) {
+  const counts = new Map<VehicleType, number>()
+  for (const vehicle of vehicles) counts.set(vehicle.type, (counts.get(vehicle.type) || 0) + 1)
+  const total = vehicles.length
+  if (!total) return []
+  return Array.from(counts.entries()).map(([name, count], index) => ({
+    name,
+    value: Math.round((count / total) * 100),
+    fill: TYPE_COLORS[index % TYPE_COLORS.length],
+  }))
+}
 
 export function Dashboard() {
   const { data } = useApp()
   const navigate = useNavigate()
+
+  const trafficData = buildTrafficData(data.recognitionLogs)
+  const weeklyData = buildWeeklyData(data.recognitionLogs)
+  const typeData = buildTypeData(data.vehicles)
+  const hasTrafficData = trafficData.some(point => point.entries > 0 || point.exits > 0)
+  const hasWeeklyData = weeklyData.some(point => point.authorized > 0 || point.denied > 0)
 
   const todayDenied = data.recognitionLogs.filter(
     log => log.decision === 'DENIED' && new Date(log.timestamp).toDateString() === new Date().toDateString()
@@ -39,21 +91,27 @@ export function Dashboard() {
                 <CardTitle>Vehicle Entry and Exit Traffic</CardTitle>
                 <p className="mt-1 text-xs text-slate-500">Hourly volume for the current operating day</p>
               </div>
-              <Badge value="Live simulation" variant="blue" />
+              <Badge value={hasTrafficData ? 'Saved history' : 'No records'} variant={hasTrafficData ? 'blue' : 'secondary'} />
             </CardHeader>
             <CardContent>
-              <div className="h-56 xl:h-60">
-                <ResponsiveContainer width="100%" height="100%">
-                  <AreaChart data={trafficData}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="#e8edf4" />
-                    <XAxis dataKey="time" />
-                    <YAxis />
-                    <Tooltip />
-                    <Area type="monotone" dataKey="entries" stroke="#2563eb" fill="#2563eb" fillOpacity={0.12} strokeWidth={2} />
-                    <Area type="monotone" dataKey="exits" stroke="#94a3b8" fill="#94a3b8" fillOpacity={0.08} strokeWidth={2} />
-                  </AreaChart>
-                </ResponsiveContainer>
-              </div>
+              {hasTrafficData ? (
+                <div className="h-56 xl:h-60">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <AreaChart data={trafficData}>
+                      <CartesianGrid strokeDasharray="3 3" stroke="#e8edf4" />
+                      <XAxis dataKey="time" />
+                      <YAxis allowDecimals={false} />
+                      <Tooltip />
+                      <Area type="monotone" dataKey="entries" stroke="#2563eb" fill="#2563eb" fillOpacity={0.12} strokeWidth={2} />
+                      <Area type="monotone" dataKey="exits" stroke="#94a3b8" fill="#94a3b8" fillOpacity={0.08} strokeWidth={2} />
+                    </AreaChart>
+                  </ResponsiveContainer>
+                </div>
+              ) : (
+                <div className="flex h-56 items-center justify-center rounded-lg border border-dashed border-slate-200 bg-slate-50/50 px-4 text-center text-sm text-slate-500 xl:h-60">
+                  No saved access history yet. Persisted recognition events will populate this chart.
+                </div>
+              )}
             </CardContent>
           </Card>
         </div>
@@ -75,45 +133,57 @@ export function Dashboard() {
         <Card>
           <CardHeader><CardTitle>Authorized vs. Denied Access</CardTitle></CardHeader>
           <CardContent>
-            <div className="h-48 xl:h-52">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={weeklyData}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#e8edf4" />
-                  <XAxis dataKey="day" />
-                  <YAxis />
-                  <Tooltip />
-                  <Bar dataKey="authorized" fill="#10b981" radius={[5, 5, 0, 0]} />
-                  <Bar dataKey="denied" fill="#ef4444" radius={[5, 5, 0, 0]} />
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
+            {hasWeeklyData ? (
+              <div className="h-48 xl:h-52">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={weeklyData}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="#e8edf4" />
+                    <XAxis dataKey="day" />
+                    <YAxis allowDecimals={false} />
+                    <Tooltip />
+                    <Bar dataKey="authorized" fill="#10b981" radius={[5, 5, 0, 0]} />
+                    <Bar dataKey="denied" fill="#ef4444" radius={[5, 5, 0, 0]} />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            ) : (
+              <div className="flex h-48 items-center justify-center rounded-lg border border-dashed border-slate-200 bg-slate-50/50 px-4 text-center text-sm text-slate-500 xl:h-52">
+                No authorized or denied access records for the last 7 days.
+              </div>
+            )}
           </CardContent>
         </Card>
 
         <Card>
           <CardHeader><CardTitle>Vehicle Classification Breakdown</CardTitle></CardHeader>
           <CardContent>
-            <div className="flex flex-col items-center gap-3 md:flex-row">
-              <div className="h-48 w-full md:w-52 xl:h-52">
-                <ResponsiveContainer width="100%" height="100%">
-                  <PieChart>
-                    <Pie data={typeData} dataKey="value" nameKey="name" innerRadius={52} outerRadius={86}>
-                      {typeData.map((item, index) => <Cell key={index} fill={item.fill} />)}
-                    </Pie>
-                    <Tooltip />
-                  </PieChart>
-                </ResponsiveContainer>
+            {typeData.length > 0 ? (
+              <div className="flex flex-col items-center gap-3 md:flex-row">
+                <div className="h-48 w-full md:w-52 xl:h-52">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <PieChart>
+                      <Pie data={typeData} dataKey="value" nameKey="name" innerRadius={52} outerRadius={86}>
+                        {typeData.map((item, index) => <Cell key={index} fill={item.fill} />)}
+                      </Pie>
+                      <Tooltip />
+                    </PieChart>
+                  </ResponsiveContainer>
+                </div>
+                <div className="grid flex-1 grid-cols-2 gap-x-2 gap-y-1.5">
+                  {typeData.map(item => (
+                    <div key={item.name} className="flex items-center gap-2 text-sm">
+                      <span className="h-2.5 w-2.5 rounded-full" style={{ background: item.fill }} />
+                      <span className="truncate">{item.name}</span>
+                      <span className="ml-auto font-semibold text-slate-700">{item.value}%</span>
+                    </div>
+                  ))}
+                </div>
               </div>
-              <div className="grid flex-1 grid-cols-2 gap-x-2 gap-y-1.5">
-                {typeData.map(item => (
-                  <div key={item.name} className="flex items-center gap-2 text-sm">
-                    <span className="h-2.5 w-2.5 rounded-full" style={{ background: item.fill }} />
-                    <span className="truncate">{item.name}</span>
-                    <span className="ml-auto font-semibold text-slate-700">{item.value}%</span>
-                  </div>
-                ))}
+            ) : (
+              <div className="flex h-48 items-center justify-center rounded-lg border border-dashed border-slate-200 bg-slate-50/50 px-4 text-center text-sm text-slate-500 xl:h-52">
+                No registered vehicles to classify yet.
               </div>
-            </div>
+            )}
           </CardContent>
         </Card>
       </div>
@@ -143,6 +213,9 @@ export function Dashboard() {
                       <td className="px-4 py-3"><Badge value={record.decision} /></td>
                     </tr>
                   ))}
+                  {recent.length === 0 && (
+                    <tr><td colSpan={5} className="px-4 py-10 text-center text-sm text-slate-500">No recent access activity.</td></tr>
+                  )}
                 </tbody>
               </table>
             </div>
@@ -164,6 +237,7 @@ export function Dashboard() {
                     </div>
                   </div>
                 ))}
+                {data.gates.length === 0 && <p className="text-xs text-slate-500">No gates loaded from the API.</p>}
               </div>
               <div className="space-y-1.5 border-t border-slate-100 pt-3">
                 <p className="text-[11px] font-medium uppercase tracking-[0.08em] text-slate-500">Cameras</p>
@@ -173,15 +247,17 @@ export function Dashboard() {
                     <Badge value={cameraItem.status} />
                   </div>
                 ))}
+                {data.cameras.length === 0 && <p className="text-xs text-slate-500">No cameras loaded from the API.</p>}
               </div>
               <div className="space-y-1.5 border-t border-slate-100 pt-3">
                 <p className="text-[11px] font-medium uppercase tracking-[0.08em] text-slate-500">AI Models</p>
                 {data.models.filter(model => model.status === 'Active').map(model => (
                   <div key={model.id} className="flex items-center justify-between gap-3">
                     <p className="truncate text-sm font-medium text-slate-900">{model.name}</p>
-                    <span className="shrink-0 text-sm font-semibold text-emerald-600">{model.accuracy}%</span>
+                    <span className="shrink-0 text-sm font-semibold text-emerald-600">{model.version ? `v${model.version}` : 'Active'}</span>
                   </div>
                 ))}
+                {data.models.length === 0 && <p className="text-xs text-slate-500">No AI model records loaded.</p>}
               </div>
             </CardContent>
           </Card>

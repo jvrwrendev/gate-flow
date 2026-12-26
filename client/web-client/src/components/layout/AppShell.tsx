@@ -7,6 +7,7 @@ import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
 import { useApp } from '@/context/AppContext'
 import { useToast } from '@/components/ui/Toast'
 import { clearSession } from '@/auth/session'
+import { signOutSupabase } from '@/services/users'
 
 export function AppShell() {
   const navigate = useNavigate()
@@ -28,9 +29,10 @@ export function AppShell() {
       return next
     })
 
-  const confirmLogout = () => {
+  const confirmLogout = async () => {
+    audit('Logout', 'Authentication', 'Administrator signed out', 'Success')
+    await signOutSupabase()
     clearSession()
-    audit('Logout', 'Authentication', 'Administrator signed out (simulated)', 'Success')
     toast('Session ended', 'info', 'You have been signed out.')
     setLogoutOpen(false)
     navigate('/login', { replace: true })
@@ -64,10 +66,10 @@ export function AppShell() {
         open={logoutOpen}
         onOpenChange={setLogoutOpen}
         title="Confirm logout"
-        description="Are you sure you want to sign out? Your simulated session will end and you will return to the login page."
+        description="Are you sure you want to sign out? You will return to the login page."
         confirmLabel="Sign out"
         destructive
-        onConfirm={confirmLogout}
+        onConfirm={() => { void confirmLogout() }}
       />
     </div>
   )

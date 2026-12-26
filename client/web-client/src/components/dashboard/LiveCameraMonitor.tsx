@@ -45,12 +45,12 @@ export function LiveCameraMonitor() {
   const containerRef = useRef<HTMLDivElement | null>(null)
 
   const cameras = useMemo(() => {
-    // Prefer backend camera records; fall back to mock cameras for display.
+    // Prefer backend camera records; use the hydrated API list as a fallback.
     if (apiCameras.length) return apiCameras.map(c => ({
       id: c.id, name: c.name, location: c.location, gateId: c.gate_id, status: c.last_status || 'Unknown',
       sourceType: c.source_type, sourceUrl: c.source_url, enabled: Boolean(c.enabled), runtime: c.runtime,
     }))
-    return data.cameras.map(c => ({ id: c.id, name: c.name, location: c.location, gateId: c.gateId, status: c.status, sourceType: '', sourceUrl: '', enabled: true, runtime: null as any }))
+    return data.cameras.map(c => ({ id: c.id, name: c.name, location: c.location, gateId: c.gateId, status: c.status, sourceType: c.sourceType, sourceUrl: c.sourceUrl, enabled: c.enabled, runtime: null as any }))
   }, [apiCameras, data.cameras])
 
   useEffect(() => {

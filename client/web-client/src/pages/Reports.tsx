@@ -11,7 +11,9 @@ import { Input, Select } from '@/components/ui/Field'
 import { Tabs } from '@/components/ui/Tabs'
 import { PageHeader } from '@/components/shared/PageHeader'
 import { downloadCSV } from '@/lib/utils'
-import { typeData } from '@/data/mock'
+import type { VehicleType } from '@/types'
+
+const TYPE_COLORS = ['#2563eb', '#4f7fee', '#7699e8', '#53a2b8', '#65a98a', '#d3a448', '#a78b71', '#9aa5b5']
 
 type Period = 'daily' | 'weekly' | 'monthly'
 
@@ -175,6 +177,16 @@ export function Reports() {
   const chartData = useMemo(() => buildChartData(filtered, tab, from, to), [filtered, tab, from, to])
   const hasChartData = chartData.some(d => d.total > 0)
   const gateActivity = useMemo(() => data.gates.map(g => ({ name: g.name, entries: g.entriesToday })), [data.gates])
+  const typeData = useMemo(() => {
+    const counts = new Map<VehicleType, number>()
+    for (const vehicle of data.vehicles) counts.set(vehicle.type, (counts.get(vehicle.type) || 0) + 1)
+    if (!data.vehicles.length) return []
+    return Array.from(counts.entries()).map(([name, count], index) => ({
+      name,
+      value: Math.round((count / data.vehicles.length) * 100),
+      fill: TYPE_COLORS[index % TYPE_COLORS.length],
+    }))
+  }, [data.vehicles])
 
   const exportCsv = () => {
     downloadCSV('entry-history.csv', filtered.map(l => ({ timestamp: l.timestamp, plate: l.plate, type: l.type, color: l.color, confidence: l.confidence.toFixed(1), gate: l.gateId, decision: l.decision })))
@@ -288,25 +300,33 @@ export function Reports() {
             <p className="mt-1 text-sm text-slate-500">Entries recorded today by gate.</p>
           </CardHeader>
           <CardContent className="flex flex-1 flex-col">
-            <div className="min-h-[320px] flex-1 sm:min-h-[360px]">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={gateActivity} margin={{ top: 8, right: 8, left: -12, bottom: 0 }} barCategoryGap="28%">
-                  <CartesianGrid stroke="#edf2f7" strokeDasharray="4 4" vertical={false} />
-                  <XAxis dataKey="name" axisLine={false} tickLine={false} tick={{ fill: '#64748b', fontSize: 12 }} dy={8} interval={0} angle={-12} textAnchor="end" height={44} />
-                  <YAxis axisLine={false} tickLine={false} tick={{ fill: '#64748b', fontSize: 12 }} allowDecimals={false} />
-                  <Tooltip cursor={{ fill: 'rgba(148,163,184,0.08)' }} contentStyle={{ borderRadius: 8, border: '1px solid #e2e8f0', boxShadow: 'none' }} />
-                  <Bar dataKey="entries" name="Entries" fill="#2563eb" radius={[6, 6, 0, 0]} maxBarSize={48} animationDuration={450} />
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
-            <div className="mt-4 space-y-2 border-t border-slate-100 pt-4">
-              {gateActivity.map(g => (
-                <div key={g.name} className="flex items-center justify-between gap-3 text-sm">
-                  <span className="truncate text-slate-600">{g.name}</span>
-                  <span className="shrink-0 font-medium text-slate-900">{g.entries.toLocaleString()}</span>
+            {gateActivity.length === 0 ? (
+              <div className="flex min-h-[320px] flex-1 items-center justify-center rounded-lg border border-dashed border-slate-200 bg-slate-50/50 px-4 text-center text-sm text-slate-500 sm:min-h-[360px]">
+                No gates loaded from the API.
+              </div>
+            ) : (
+              <>
+                <div className="min-h-[320px] flex-1 sm:min-h-[360px]">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart data={gateActivity} margin={{ top: 8, right: 8, left: -12, bottom: 0 }} barCategoryGap="28%">
+                      <CartesianGrid stroke="#edf2f7" strokeDasharray="4 4" vertical={false} />
+                      <XAxis dataKey="name" axisLine={false} tickLine={false} tick={{ fill: '#64748b', fontSize: 12 }} dy={8} interval={0} angle={-12} textAnchor="end" height={44} />
+                      <YAxis axisLine={false} tickLine={false} tick={{ fill: '#64748b', fontSize: 12 }} allowDecimals={false} />
+                      <Tooltip cursor={{ fill: 'rgba(148,163,184,0.08)' }} contentStyle={{ borderRadius: 8, border: '1px solid #e2e8f0', boxShadow: 'none' }} />
+                      <Bar dataKey="entries" name="Entries" fill="#2563eb" radius={[6, 6, 0, 0]} maxBarSize={48} animationDuration={450} />
+                    </BarChart>
+                  </ResponsiveContainer>
                 </div>
-              ))}
-            </div>
+                <div className="mt-4 space-y-2 border-t border-slate-100 pt-4">
+                  {gateActivity.map(g => (
+                    <div key={g.name} className="flex items-center justify-between gap-3 text-sm">
+                      <span className="truncate text-slate-600">{g.name}</span>
+                      <span className="shrink-0 font-medium text-slate-900">{g.entries.toLocaleString()}</span>
+                    </div>
+                  ))}
+                </div>
+              </>
+            )}
           </CardContent>
         </Card>
       </div>
@@ -317,27 +337,33 @@ export function Reports() {
           <p className="mt-1 text-sm text-slate-500">Registered vehicle composition by type.</p>
         </CardHeader>
         <CardContent>
-          <div className="flex flex-col items-center gap-4 sm:flex-row">
-            <div className="h-56 w-full sm:w-56">
-              <ResponsiveContainer width="100%" height="100%">
-                <PieChart>
-                  <Pie data={typeData} dataKey="value" nameKey="name" innerRadius={52} outerRadius={82} paddingAngle={2}>
-                    {typeData.map((item, i) => <Cell key={i} fill={item.fill} />)}
-                  </Pie>
-                  <Tooltip contentStyle={{ borderRadius: 8, border: '1px solid #e2e8f0', boxShadow: 'none' }} />
-                </PieChart>
-              </ResponsiveContainer>
+          {typeData.length === 0 ? (
+            <div className="flex min-h-48 items-center justify-center rounded-lg border border-dashed border-slate-200 bg-slate-50/50 px-4 text-center text-sm text-slate-500">
+              No registered vehicles to classify yet.
             </div>
-            <div className="grid w-full flex-1 grid-cols-2 gap-x-3 gap-y-2 text-sm sm:grid-cols-4">
-              {typeData.map(item => (
-                <div key={item.name} className="flex items-center gap-2">
-                  <span className="h-2.5 w-2.5 rounded-full" style={{ background: item.fill }} />
-                  <span className="truncate text-slate-600">{item.name}</span>
-                  <span className="ml-auto font-medium text-slate-900">{item.value}%</span>
-                </div>
-              ))}
+          ) : (
+            <div className="flex flex-col items-center gap-4 sm:flex-row">
+              <div className="h-56 w-full sm:w-56">
+                <ResponsiveContainer width="100%" height="100%">
+                  <PieChart>
+                    <Pie data={typeData} dataKey="value" nameKey="name" innerRadius={52} outerRadius={82} paddingAngle={2}>
+                      {typeData.map((item, i) => <Cell key={i} fill={item.fill} />)}
+                    </Pie>
+                    <Tooltip contentStyle={{ borderRadius: 8, border: '1px solid #e2e8f0', boxShadow: 'none' }} />
+                  </PieChart>
+                </ResponsiveContainer>
+              </div>
+              <div className="grid w-full flex-1 grid-cols-2 gap-x-3 gap-y-2 text-sm sm:grid-cols-4">
+                {typeData.map(item => (
+                  <div key={item.name} className="flex items-center gap-2">
+                    <span className="h-2.5 w-2.5 rounded-full" style={{ background: item.fill }} />
+                    <span className="truncate text-slate-600">{item.name}</span>
+                    <span className="ml-auto font-medium text-slate-900">{item.value}%</span>
+                  </div>
+                ))}
+              </div>
             </div>
-          </div>
+          )}
         </CardContent>
       </Card>
 
@@ -349,7 +375,7 @@ export function Reports() {
             { key: 'type', header: 'Type', render: l => l.type, value: l => l.type },
             { key: 'gate', header: 'Gate', render: l => l.gateId, value: l => l.gateId },
             { key: 'decision', header: 'Decision', render: l => <Badge value={l.decision} /> },
-          ]} />
+          ]} emptyTitle="No access records found" emptyDescription="Persisted recognition records will appear here once available." />
         </CardContent>
       </Card>
 

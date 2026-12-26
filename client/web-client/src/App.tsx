@@ -33,6 +33,7 @@ import { UserDetails } from '@/pages/UserDetails'
 import { RolesPermissions } from '@/pages/RolesPermissions'
 import { Settings } from '@/pages/Settings'
 import { Profile } from '@/pages/Profile'
+import { ResetPassword } from '@/pages/ResetPassword'
 import { NotFound } from '@/pages/NotFound'
 import { getSession } from '@/auth/session'
 
@@ -44,6 +45,7 @@ export default function App() {
   return <BrowserRouter><Routes>
     <Route path="/" element={<RootRedirect />} />
     <Route path="/login" element={getSession() ? <Navigate to="/dashboard" replace /> : <Login />} />
+    <Route path="/reset-password" element={<ResetPassword />} />
     <Route path="/unauthorized" element={<Unauthorized />} />
     <Route element={<RequireAuth />}>
       <Route element={<AppShell />}>

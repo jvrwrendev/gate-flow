@@ -27,7 +27,7 @@ export function AIModelDetails() {
     <div className="space-y-5">
       <PageHeader
         title="Model Details"
-        description={model.id}
+        description={model.provider ? `${model.id} · ${model.provider}` : model.id}
         actions={
           <div className="flex items-center gap-2">
             <Badge value={model.status} />
@@ -43,13 +43,14 @@ export function AIModelDetails() {
             <DetailGrid>
               <DetailField label="Model ID" value={model.id} mono />
               <DetailField label="Name" value={model.name} />
+              <DetailField label="Provider" value={model.provider || '—'} />
               <DetailField label="Category" value={model.category} />
-              <DetailField label="Version" value={model.version} />
+              <DetailField label="Version" value={model.version ? `v${model.version}` : '—'} />
               <DetailField label="Status" value={<Badge value={model.status} />} />
-              <DetailField label="Accuracy" value={`${model.accuracy}%`} />
-              <DetailField label={model.metricLabel} value={`${model.accuracy}%`} />
-              <DetailField label="Size" value={model.size} />
-              <DetailField label="Last Updated" value={model.lastUpdated} />
+              <DetailField label="Workspace" value={model.workspace || '—'} />
+              <DetailField label="Accuracy" value={model.accuracy != null ? `${model.accuracy}%` : 'Not reported by API'} />
+              <DetailField label="Supported Classes" value={model.supportedClasses || '—'} />
+              <DetailField label="Last Updated" value={model.lastUpdated || '—'} />
               <DetailField label="Description" value={model.description} className="sm:col-span-2" />
             </DetailGrid>
           </DetailSection>

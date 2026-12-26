@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { ArrowLeft, CheckCircle2, Clock3, MoreVertical, QrCode, XCircle } from 'lucide-react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { useApp } from '@/context/AppContext'
@@ -12,14 +12,11 @@ import { Dropdown, DropdownItem, DropdownSeparator } from '@/components/ui/Dropd
 import { Field, Textarea } from '@/components/ui/Field'
 import { PageHeader } from '@/components/shared/PageHeader'
 import { DetailField, DetailGrid, DetailSection } from '@/components/shared/DetailField'
-import type { VisitorApplication } from '@/types'
-
-function uid(prefix: string) { return `${prefix}-${Date.now().toString().slice(-6)}-${Math.floor(Math.random() * 90 + 10)}` }
 
 export function VisitorApplicationDetails() {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
-  const { data, setData, audit } = useApp()
+  const { data } = useApp()
   const { toast } = useToast()
   const { can } = usePermissions()
   const canManageAny = can('visitorApplications:manage') || can('visitorApplications:verify') || can('visitorApplications:approve') || can('visitorApplications:reject')
@@ -30,37 +27,7 @@ export function VisitorApplicationDetails() {
   const [confirm, setConfirm] = useState<'approve' | 'reject' | 'review' | 'complete' | null>(null)
   const [remarks, setRemarks] = useState('')
 
-  useEffect(() => {
-    const now = Date.now()
-    setData(prev => {
-      let changed = false
-      const visitorApplications = prev.visitorApplications.map(app => {
-        if (app.status === 'Approved' && new Date(app.visitEnd).getTime() < now) {
-          changed = true
-          const ts = new Date().toISOString()
-          return {
-            ...app,
-            status: 'Expired' as const,
-            expiredAt: app.expiredAt || ts,
-            currentlyInside: false,
-            timeline: [...app.timeline, { id: uid('VAT'), status: 'Expired' as const, label: 'Pass expired', description: 'Authorized schedule ended; pass automatically expired.', timestamp: ts, actor: 'System' }],
-          }
-        }
-        return app
-      })
-      return changed ? { ...prev, visitorApplications } : prev
-    })
-  }, [setData])
-
   const app = useMemo(() => data.visitorApplications.find(a => a.id === id), [data.visitorApplications, id])
-
-  const patchApp = (target: VisitorApplication, updater: (a: VisitorApplication) => VisitorApplication, notification?: { title: string; description: string; severity: 'info' | 'warning' | 'critical' }) => {
-    setData(prev => ({
-      ...prev,
-      visitorApplications: prev.visitorApplications.map(a => a.id === target.id ? updater(a) : a),
-      notifications: notification ? [{ id: uid('NTF'), title: notification.title, description: notification.description, timestamp: new Date().toISOString(), read: false, severity: notification.severity }, ...prev.notifications] : prev.notifications,
-    }))
-  }
 
   if (!app) {
     return <div className="space-y-5">
@@ -70,34 +37,13 @@ export function VisitorApplicationDetails() {
   }
 
   const act = () => {
+    if (!confirm) return
     if ((confirm === 'review' && !canReview) || (confirm === 'approve' && !canApprove) || (confirm === 'reject' && !canRejectAction) || (confirm === 'complete' && !canManage)) {
       toast('Permission denied', 'error', 'You are not authorized to perform this action.')
       setConfirm(null)
       return
     }
-    const ts = new Date().toISOString()
-    if (confirm === 'review') {
-      patchApp(app, a => ({ ...a, status: 'Under Review', reviewedAt: ts, remarks: remarks || a.remarks, timeline: [...a.timeline, { id: uid('VAT'), status: 'Under Review', label: 'Marked under review', description: remarks || 'Application is being reviewed by admin.', timestamp: ts, actor: 'System Admin' }] }))
-      audit('Marked visitor application under review', 'Visitor Applications', app.reference)
-      toast('Application under review', 'info', app.reference)
-    }
-    if (confirm === 'approve') {
-      const passReference = app.passReference || `VP-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`
-      const qrCodeValue = app.qrCodeValue || `GATEGUARD-${passReference}`
-      patchApp(app, a => ({ ...a, status: 'Approved', reviewedAt: a.reviewedAt || ts, approvedAt: ts, passReference, qrCodeValue, remarks: remarks || 'Approved for scheduled visit.', timeline: [...a.timeline, { id: uid('VAT'), status: 'Approved', label: 'Application approved', description: `Temporary visitor pass ${passReference} generated.`, timestamp: ts, actor: 'System Admin' }] }), { title: 'Visitor application approved', description: `${app.visitorName} (${app.reference}) was approved. Pass ${passReference} issued.`, severity: 'info' })
-      audit('Approved visitor application', 'Visitor Applications', `${app.reference} · ${passReference}`)
-      toast('Visitor application approved', 'success', passReference)
-    }
-    if (confirm === 'reject') {
-      patchApp(app, a => ({ ...a, status: 'Rejected', reviewedAt: a.reviewedAt || ts, rejectedAt: ts, rejectionReason: remarks || undefined, remarks: remarks || a.remarks || 'Application rejected.', timeline: [...a.timeline, { id: uid('VAT'), status: 'Rejected', label: 'Application rejected', description: remarks || 'Request rejected by admin.', timestamp: ts, actor: 'System Admin' }] }), { title: 'Visitor application rejected', description: `${app.visitorName} (${app.reference}) was rejected.`, severity: 'warning' })
-      audit('Rejected visitor application', 'Visitor Applications', app.reference)
-      toast('Visitor application rejected', 'error', app.reference)
-    }
-    if (confirm === 'complete') {
-      patchApp(app, a => ({ ...a, status: 'Completed', completedAt: ts, currentlyInside: false, exitRecordedAt: a.exitRecordedAt || ts, remarks: remarks || a.remarks, timeline: [...a.timeline, { id: uid('VAT'), status: 'Completed', label: 'Visit completed', description: remarks || 'Visitor exit recorded and pass closed.', timestamp: ts, actor: 'System Admin' }] }))
-      audit('Completed visitor application', 'Visitor Applications', app.reference)
-      toast('Visit marked completed', 'success', app.reference)
-    }
+    toast('Not available in this client', 'info', `Visitor application ${app.reference} was not updated: no visitor-applications backend API is connected.`)
     setConfirm(null)
     setRemarks('')
   }
@@ -150,17 +96,21 @@ export function VisitorApplicationDetails() {
         <Card>
           <CardHeader><CardTitle>Application Timeline</CardTitle></CardHeader>
           <CardContent>
-            <ol className="space-y-4">
-              {app.timeline.map((event, i) => (
-                <li key={event.id} className="relative pl-6">
-                  {i !== app.timeline.length - 1 && <span className="absolute left-[7px] top-5 h-[calc(100%-4px)] w-px bg-slate-200" />}
-                  <span className="absolute left-0 top-1.5 h-3.5 w-3.5 rounded-full border-2 border-blue-600 bg-white" />
-                  <p className="text-sm font-medium text-slate-900">{event.label}</p>
-                  <p className="text-xs text-slate-500">{event.description}</p>
-                  <p className="mt-1 text-[11px] text-slate-400">{new Date(event.timestamp).toLocaleString('en-PH', { timeZone: 'Asia/Manila' })} · {event.actor}</p>
-                </li>
-              ))}
-            </ol>
+            {app.timeline.length === 0 ? (
+              <p className="text-sm text-slate-500">No timeline events recorded.</p>
+            ) : (
+              <ol className="space-y-4">
+                {app.timeline.map((event, i) => (
+                  <li key={event.id} className="relative pl-6">
+                    {i !== app.timeline.length - 1 && <span className="absolute left-[7px] top-5 h-[calc(100%-4px)] w-px bg-slate-200" />}
+                    <span className="absolute left-0 top-1.5 h-3.5 w-3.5 rounded-full border-2 border-blue-600 bg-white" />
+                    <p className="text-sm font-medium text-slate-900">{event.label}</p>
+                    <p className="text-xs text-slate-500">{event.description}</p>
+                    <p className="mt-1 text-[11px] text-slate-400">{new Date(event.timestamp).toLocaleString('en-PH', { timeZone: 'Asia/Manila' })} · {event.actor}</p>
+                  </li>
+                ))}
+              </ol>
+            )}
           </CardContent>
         </Card>
       </div>

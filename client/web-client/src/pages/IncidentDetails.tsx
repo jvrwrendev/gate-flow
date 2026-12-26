@@ -14,7 +14,7 @@ import type { Incident } from '@/types'
 export function IncidentDetails() {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
-  const { data, setData, audit } = useApp()
+  const { data } = useApp()
   const { toast } = useToast()
   const incident = useMemo(() => data.incidents.find(i => i.id === id), [data.incidents, id])
   const [remarks, setRemarks] = useState(incident?.remarks || '')
@@ -27,12 +27,7 @@ export function IncidentDetails() {
 
   const updateStatus = (next: Incident['status']) => {
     if (!incident) return
-    setData(prev => ({
-      ...prev,
-      incidents: prev.incidents.map(i => i.id === incident.id ? { ...i, status: next, remarks: remarks || i.remarks } : i),
-    }))
-    audit(`Changed incident to ${next}`, 'Security Incidents', incident.id)
-    toast('Incident updated', 'success', incident.id)
+    toast('Not available in this client', 'info', `Incident ${incident.id} was not changed to ${next}: no incidents backend API is connected.`)
   }
 
   if (!incident) {

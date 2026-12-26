@@ -14,6 +14,7 @@
 
 - Docker + Docker Compose plugin
 - Existing `api/.env` (do not commit). Docker uses `env_file: ./api/.env`.
+- A Supabase project with the profiles migration applied and five seeded role accounts (see [Supabase authentication setup](#supabase-authentication-setup)).
 - For GPU mode: NVIDIA driver + NVIDIA Container Toolkit configured on host.
 
 ## Build and start
@@ -22,11 +23,15 @@ CPU/default (works without NVIDIA runtime):
 
 ```bash
 cd /run/media/wren-montero-javier/Local/barrier-gate
+SUPABASE_URL='https://your-project.supabase.co' \
+SUPABASE_PUBLISHABLE_KEY='your-publishable-key' \
 docker compose up -d --build
 ```
 
+`SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` are public browser settings baked into the `web` image build. You can also place them in a root `.env` file for Compose interpolation. Never pass `SUPABASE_SERVICE_ROLE_KEY` to the web build or any `VITE_` variable.
+
 > **Port conflict note:** if you run the local `npm run dev` API (default port `4000`), stop it first or use alternate ports:
-> `API_PORT=4100 WEB_PORT=8080 VITE_API_BASE_URL=http://localhost:4100 docker compose up -d --build`
+> `API_PORT=4100 WEB_PORT=8080 VITE_API_BASE_URL=http://localhost:4100 SUPABASE_URL=... SUPABASE_PUBLISHABLE_KEY=... docker compose up -d --build`
 
 GPU (NVIDIA RTX 3050 / CUDA-capable host) - builds a separate `gateguard-api:gpu` image with CUDA PyTorch wheels (CPU image `gateguard-api:local` stays available) and enables GPU reservation:
 
@@ -49,9 +54,45 @@ TORCH_INDEX_URL=https://download.pytorch.org/whl/cu121 docker compose -f docker-
 
 The browser uses `VITE_API_BASE_URL` baked at frontend build time (default `http://localhost:4000`). Do not set this to a Docker-internal hostname like `http://api:4000`.
 
+## Supabase authentication setup
+
+Apply `supabase/migrations/20261226000000_profiles.sql` in Supabase (SQL Editor or `supabase db push`). It creates the `profiles` table, RLS policies, auth trigger, and guarded RPCs for profile updates, admin updates, and last-login tracking.
+
+In Supabase Dashboard -> Authentication -> URL Configuration -> Redirect URLs, add the password-recovery redirect for each origin you use:
+
+```text
+http://localhost:8080/reset-password
+```
+
+Also add `http://localhost:5173/reset-password` for local `npm run dev` and the equivalent `/reset-password` URL for any deployed web origin.
+
+Seed the five accounts from a local shell (requires a Supabase service-role key and a seed password of at least 8 characters). These environment variables are used only by the local seed command and are never stored in frontend code or Docker build args:
+
+```bash
+cd /run/media/wren-montero-javier/Local/barrier-gate
+SUPABASE_URL='https://your-project.supabase.co' \
+SUPABASE_SERVICE_ROLE_KEY='your-service-role-key' \
+SUPABASE_SEED_PASSWORD='choose-a-password-at-least-8-chars' \
+npm --prefix client/web-client run seed:users
+```
+
+The seed script creates/updates the Supabase Auth users and their profiles. Seeded accounts use the password in `SUPABASE_SEED_PASSWORD`:
+
+- Super Admin: `elfrenjamescoopera@gmail.com` (Adrian Velasco, Active)
+- System Admin: `sophia.reyes@gatevision.ph` (Sophia Reyes, Active)
+- Security Personnel: `daniel.navarro@gatevision.ph` (Daniel Navarro, Active)
+- Gate Operator: `grace.flores@gatevision.ph` (Grace Flores, Active)
+- Viewer: `marco.aquino@gatevision.ph` (Marco Aquino, Inactive)
+
+Only active profiles can sign in. Profile creation/deletion from the browser is disabled because those operations require server-side Admin API credentials; existing profiles can be edited by authorized administrators through guarded RPCs.
+
+For local Vite development, put `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` in `client/web-client/.env` (see `client/web-client/.env.example`). `vite.config.ts` exposes only these public values to the browser.
+
 ## Environment notes
 
 - Secrets stay in `api/.env` (loaded by Compose `env_file`), not in Dockerfiles/image layers.
+- The web image receives only the public `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` as build args. Never provide `SUPABASE_SERVICE_ROLE_KEY` to the web build or browser.
+- The web client no longer uses seeded mock data or persists application records in `localStorage`. Modules without a backend endpoint are read-only/empty; gate/camera controls, detection settings/logs, models, and Supabase profiles are live API-backed.
 - Container overrides host-specific Python paths:
   - `YOLO_PYTHON=/opt/venv/bin/python`
   - `PADDLEOCR_PYTHON=/opt/venv/bin/python`

@@ -22,32 +22,30 @@ import type { AccessRule } from '@/types'
 const schema = z.object({ name: z.string().min(2), vehicleId: z.string().min(1), gateId: z.string().min(1), startTime: z.string(), endTime: z.string(), expires: z.string(), active: z.boolean(), autoApproval: z.boolean() })
 type V = z.infer<typeof schema>
 export function AccessRules() {
-  const { data, setData, audit } = useApp(); const { toast } = useToast()
-  const [modal, setModal] = useState<'add'|'edit'|null>(null); const [selected, setSelected] = useState<AccessRule | null>(null); const [deleteId, setDeleteId] = useState<string | null>(null)
+  const { data } = useApp(); const { toast } = useToast()
+  const [modal, setModal] = useState<'add'|'edit'|null>(null); const [deleteId, setDeleteId] = useState<string | null>(null)
   const [days, setDays] = useState<string[]>(['Mon','Tue','Wed','Thu','Fri'])
   const form = useForm<V>({ resolver: zodResolver(schema), defaultValues: { name: '', vehicleId: data.vehicles[0]?.id || '', gateId: data.gates[0]?.id || '', startTime: '06:00', endTime: '20:00', expires: new Date(Date.now()+90*86400000).toISOString().slice(0,10), active: true, autoApproval: true } })
   const expired = (rule: AccessRule) => new Date(rule.expires) < new Date()
   const openAdd = () => { setDays(['Mon','Tue','Wed','Thu','Fri']); form.reset({ name: '', vehicleId: data.vehicles[0]?.id || '', gateId: data.gates[0]?.id || '', startTime: '06:00', endTime: '20:00', expires: new Date(Date.now()+90*86400000).toISOString().slice(0,10), active: true, autoApproval: true }); setModal('add') }
-  const openEdit = (r: AccessRule) => { setSelected(r); setDays(r.days); form.reset({ name: r.name, vehicleId: r.vehicleId, gateId: r.gateId, startTime: r.startTime, endTime: r.endTime, expires: r.expires, active: r.active, autoApproval: r.autoApproval }); setModal('edit') }
+  const openEdit = (r: AccessRule) => { setDays(r.days); form.reset({ name: r.name, vehicleId: r.vehicleId, gateId: r.gateId, startTime: r.startTime, endTime: r.endTime, expires: r.expires, active: r.active, autoApproval: r.autoApproval }); setModal('edit') }
   const onSubmit = (values: V) => {
-    const payload = { name: values.name, vehicleId: values.vehicleId, gateId: values.gateId, days, startTime: values.startTime, endTime: values.endTime, expires: values.expires, active: values.active, autoApproval: values.autoApproval }
-    if (modal === 'add') { const record: AccessRule = { id: `AR-${Date.now().toString().slice(-4)}`, ...payload }; setData(prev => ({ ...prev, accessRules: [record, ...prev.accessRules] })); audit('Created access rule','Access Rules',record.name); toast('Access rule created','success',record.name) }
-    else if (selected) { setData(prev => ({ ...prev, accessRules: prev.accessRules.map(r => r.id === selected.id ? { ...r, ...payload } : r) })); audit('Updated access rule','Access Rules',payload.name); toast('Access rule updated','success',payload.name) }
+    toast('Not available in this client', 'info', `Access rule ${values.name} was not saved: no access-rules backend API is connected.`)
     setModal(null)
   }
   const vehicleLabel = (id: string) => data.vehicles.find(v => v.id === id)?.plate || id
   return <div className="space-y-5">
-    <PageHeader title="Access Rules" description="Configure vehicle authorization, gate assignment, schedules, expiration, and automatic approval." actions={<Button onClick={openAdd}><Plus className="h-4 w-4" />Add Rule</Button>} />
+    <PageHeader title="Access Rules" description="View vehicle authorization, gate assignment, schedules, expiry, and automatic approval settings." actions={<Button onClick={openAdd}><Plus className="h-4 w-4" />Add Rule</Button>} />
     <div className="space-y-3">{data.accessRules.filter(r => !r.active || expired(r)).map(r => <div key={r.id} className="flex items-start gap-3 rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800"><AlertTriangle className="mt-0.5 h-5 w-5 shrink-0" /><div><p className="font-semibold">{r.name} is {expired(r) ? 'expired' : 'inactive'}</p><p className="mt-0.5 text-xs">Vehicle {vehicleLabel(r.vehicleId)} · Gate {r.gateId}. Automatic access may be denied until this rule is updated.</p></div></div>)}</div>
     <Card><CardContent className="space-y-4">
-      <DataTable data={data.accessRules} columns={[
+      <DataTable data={data.accessRules} emptyTitle="No access rules found" emptyDescription="Access rules are read-only until an access-rules backend API is connected." columns={[
         { key:'name', header:'Rule', render:r=><div><p className="font-medium text-slate-900">{r.name}</p><p className="text-xs text-slate-500">{r.id}</p></div>, value:r=>r.name },
         { key:'vehicle', header:'Vehicle', render:r=>vehicleLabel(r.vehicleId), value:r=>vehicleLabel(r.vehicleId) },
         { key:'gate', header:'Gate', render:r=>r.gateId, value:r=>r.gateId },
         { key:'days', header:'Days', render:r=>r.days.join(', '), value:r=>r.days.join(',') },
         { key:'schedule', header:'Schedule', render:r=>`${r.startTime}–${r.endTime}`, value:r=>r.startTime },
         { key:'expires', header:'Expires', render:r=><span className={expired(r)?'font-semibold text-red-600':''}>{r.expires}</span>, value:r=>r.expires },
-        { key:'active', header:'Active', render:r=><Switch checked={r.active} onCheckedChange={checked=>{setData(prev=>({...prev,accessRules:prev.accessRules.map(x=>x.id===r.id?{...x,active:checked}:x)}));audit(`${checked?'Activated':'Deactivated'} access rule`,'Access Rules',r.name);toast('Rule updated','success',r.name)}} label={`Toggle ${r.name}`} /> },
+        { key:'active', header:'Active', render:r=><Switch checked={r.active} onCheckedChange={_checked=>toast('Not available in this client','info',`Access rule ${r.name} is read-only: no access-rules backend API is connected.`)} label={`Toggle ${r.name}`} /> },
         { key:'auto', header:'Auto Approval', render:r=><Badge value={r.autoApproval?'Enabled':'Disabled'} variant={r.autoApproval?'success':'secondary'} /> },
         { key:'actions', header:'Actions', sortable:false, render:r=><div className="flex items-center gap-1" onClick={e=>e.stopPropagation()}>
           <Button size="sm" variant="outline" onClick={()=>openEdit(r)}><Edit className="h-3.5 w-3.5" />Edit</Button>
@@ -58,7 +56,7 @@ export function AccessRules() {
               </Button>
             }
           >
-            <DropdownItem destructive onSelect={()=>{setSelected(r);setDeleteId(r.id)}}><Trash2 className="h-4 w-4" />Delete Rule</DropdownItem>
+            <DropdownItem destructive onSelect={()=>setDeleteId(r.id)}><Trash2 className="h-4 w-4" />Delete Rule</DropdownItem>
           </Dropdown>
         </div> },
       ]} />
@@ -95,6 +93,6 @@ export function AccessRules() {
         </form>
       </DialogContent>
     </Dialog>
-    <ConfirmDialog open={!!deleteId} onOpenChange={()=>setDeleteId(null)} title="Delete access rule" description="This removes the simulated access rule." destructive confirmLabel="Delete" onConfirm={()=>{const r=data.accessRules.find(x=>x.id===deleteId); setData(prev=>({...prev,accessRules:prev.accessRules.filter(x=>x.id!==deleteId)})); audit('Deleted access rule','Access Rules',r?.name||''); toast('Rule deleted','success'); setDeleteId(null)}} />
+    <ConfirmDialog open={!!deleteId} onOpenChange={()=>setDeleteId(null)} title="Delete access rule" description="Access rule deletion requires an access-rules backend API, which is not available in this client." destructive confirmLabel="Delete" onConfirm={()=>{ toast('Not available in this client', 'info', 'Access rules cannot be deleted until an access-rules backend API is connected.'); setDeleteId(null) }} />
   </div>
 }

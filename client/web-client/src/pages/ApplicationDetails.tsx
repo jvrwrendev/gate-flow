@@ -19,9 +19,9 @@ type WorkflowAction = 'verify' | 'approve' | 'reject'
 export function ApplicationDetails() {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
-  const { data, setData, audit } = useApp()
+  const { data } = useApp()
   const { toast } = useToast()
-  const { can, user } = usePermissions()
+  const { can } = usePermissions()
   const [confirm, setConfirm] = useState<WorkflowAction | null>(null)
   const [remarks, setRemarks] = useState('')
 
@@ -29,8 +29,6 @@ export function ApplicationDetails() {
   const canVerify = can('applications:verify') || can('applications:manage')
   const canApprove = can('applications:approve') || can('applications:manage')
   const canReject = can('applications:reject') || can('applications:manage')
-  const actorName = user?.name || 'System'
-  const now = () => new Date().toISOString()
 
   if (!app) {
     return (
@@ -41,29 +39,19 @@ export function ApplicationDetails() {
     )
   }
 
-  const verify = (record: Application, remark: string) => {
+  const verify = (record: Application, _remark: string) => {
     if (!canVerify) { toast('Permission denied', 'error'); return }
-    setData(prev => ({ ...prev, applications: prev.applications.map(a => a.id === record.id ? { ...a, status: 'Pending Approval', remarks: remark || 'Verified. Awaiting final approval.', verifiedAt: now(), verifiedBy: actorName } : a) }))
-    audit('Verified application', 'Vehicle Applications', `${record.reference} verified by ${actorName}`, 'Success', record.id)
-    toast('Application verified', 'success', record.reference)
+    toast('Not available in this client', 'info', `Application ${record.reference} was not verified: no applications backend API is connected.`)
   }
 
-  const approve = (record: Application, remark: string) => {
+  const approve = (record: Application, _remark: string) => {
     if (!canApprove) { toast('Permission denied', 'error'); return }
-    setData(prev => ({
-      ...prev,
-      applications: prev.applications.map(a => a.id === record.id ? { ...a, status: 'Approved', remarks: remark || 'Approved after review.', approvedAt: now(), approvedBy: actorName } : a),
-      vehicles: prev.vehicles.some(v => v.plate === record.plate) ? prev.vehicles : [{ id: `VH-${Date.now().toString().slice(-5)}`, plate: record.plate, ownerId: record.ownerId, ownerName: record.ownerName, contact: record.phone, type: record.type, model: record.model, color: record.color, registrationDate: new Date().toISOString().slice(0, 10), status: 'Authorized' }, ...prev.vehicles],
-    }))
-    audit('Approved application', 'Vehicle Applications', `${record.reference} approved by ${actorName}`, 'Success', record.id)
-    toast('Application approved', 'success', record.reference)
+    toast('Not available in this client', 'info', `Application ${record.reference} was not approved: no applications backend API is connected.`)
   }
 
-  const reject = (record: Application, remark: string) => {
+  const reject = (record: Application, _remark: string) => {
     if (!canReject) { toast('Permission denied', 'error'); return }
-    setData(prev => ({ ...prev, applications: prev.applications.map(a => a.id === record.id ? { ...a, status: 'Rejected', remarks: remark || 'Application rejected.', rejectionReason: remark || 'Application rejected.', rejectedAt: now(), rejectedBy: actorName } : a) }))
-    audit('Rejected application', 'Vehicle Applications', `${record.reference} rejected by ${actorName}`, 'Success', record.id)
-    toast('Application rejected', 'error', record.reference)
+    toast('Not available in this client', 'info', `Application ${record.reference} was not rejected: no applications backend API is connected.`)
   }
 
   const isActionable = app.status === 'Pending Verification' || app.status === 'Pending Approval'

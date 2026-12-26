@@ -11,7 +11,7 @@ import { Checkbox } from '@/components/ui/Checkbox'
 import { Card, CardContent } from '@/components/ui/Card'
 import { Field, Input } from '@/components/ui/Field'
 import { REMEMBER_KEY, setSession } from '@/auth/session'
-import { mockData } from '@/data/mock'
+import { requestPasswordReset, signInWithEmail } from '@/services/users'
 import logo from '@/assets/logo.png'
 
 const schema = z.object({
@@ -24,9 +24,11 @@ type FormValues = z.infer<typeof schema>
 
 export function Login() {
   const navigate = useNavigate()
-  const { data, setData, audit } = useApp()
+  const { setData, audit, refreshProfiles } = useApp()
   const { toast } = useToast()
   const [showPassword, setShowPassword] = useState(false)
+  const [authError, setAuthError] = useState<string | null>(null)
+  const [sendingReset, setSendingReset] = useState(false)
 
   const rememberedEmail = typeof window !== 'undefined' ? localStorage.getItem(REMEMBER_KEY) : null
 
@@ -40,39 +42,52 @@ export function Login() {
   })
 
   const onSubmit = async (values: FormValues) => {
-    await new Promise(resolve => window.setTimeout(resolve, 500))
-    const email = values.email.trim().toLowerCase()
-    const stateUser = data.admins.find(a => a.email.toLowerCase() === email)
-    const seedUser = mockData.admins.find(a => a.email.toLowerCase() === email)
-    const user = stateUser ?? seedUser
-    const expectedPassword = seedUser?.password ?? user?.password
+    setAuthError(null)
+    try {
+      const user = await signInWithEmail(values.email, values.password)
+      const now = new Date().toISOString()
+      const signedInUser = { ...user, lastLogin: user.lastLogin === '—' ? now : user.lastLogin }
 
-    if (!user || (expectedPassword && expectedPassword !== values.password)) {
+      setData(prev => ({
+        ...prev,
+        admins: prev.admins.some(a => a.id === signedInUser.id)
+          ? prev.admins.map(a => a.id === signedInUser.id ? signedInUser : a)
+          : [signedInUser, ...prev.admins],
+      }))
+      setSession({ id: user.id, name: user.name, email: user.email, role: user.role, status: user.status }, values.remember)
+
+      if (values.remember) localStorage.setItem(REMEMBER_KEY, user.email)
+      else localStorage.removeItem(REMEMBER_KEY)
+
+      audit('Successful login', 'Authentication', `${user.name} signed in`, 'Success', user.id)
+      void refreshProfiles()
+      toast('Welcome back', 'success', `${user.name} signed in successfully.`)
+      navigate('/dashboard', { replace: true })
+    } catch (error: any) {
+      const message = error?.message || 'Unable to sign in. Please try again.'
+      setAuthError(message)
+      toast('Sign in failed', 'error', message)
       audit('Failed login attempt', 'Authentication', `Failed login for ${values.email}`, 'Failed')
-      toast('Invalid credentials', 'error', 'Check your email and password.')
+    }
+  }
+
+  const onForgotPassword = async () => {
+    const email = form.getValues('email').trim()
+    if (!email || !z.string().email().safeParse(email).success) {
+      toast('Email required', 'info', 'Enter your account email above, then select Forgot password.')
       return
     }
-
-    if (user.status !== 'Active') {
-      audit('Blocked login (inactive account)', 'Authentication', `${user.email} attempted login`, 'Failed', user.id)
-      toast('Account inactive', 'error', 'Contact an administrator to activate your account.')
-      return
+    setSendingReset(true)
+    try {
+      await requestPasswordReset(email)
+      toast('Reset email sent', 'success', `Check ${email} for a password reset link.`)
+    } catch (error: any) {
+      const message = error?.message || 'Unable to send the password reset email.'
+      setAuthError(message)
+      toast('Reset email failed', 'error', message)
+    } finally {
+      setSendingReset(false)
     }
-
-    const now = new Date().toISOString()
-    setData(prev => ({
-      ...prev,
-      admins: prev.admins.map(a => a.id === user.id ? { ...a, lastLogin: now } : a),
-    }))
-
-    setSession({ id: user.id, name: user.name, email: user.email, role: user.role, status: user.status }, values.remember)
-
-    if (values.remember) localStorage.setItem(REMEMBER_KEY, user.email)
-    else localStorage.removeItem(REMEMBER_KEY)
-
-    audit('Successful login', 'Authentication', `${user.name} signed in`, 'Success', user.id)
-    toast('Welcome back', 'success', `${user.name} signed in successfully.`)
-    navigate('/dashboard', { replace: true })
   }
 
   return (
@@ -93,6 +108,11 @@ export function Login() {
             </div>
 
             <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-5">
+              {authError && (
+                <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2.5 text-sm text-red-700">
+                  {authError}
+                </div>
+              )}
               <Field label="Email" error={form.formState.errors.email?.message} htmlFor="login-email">
                 <div className="relative">
                   <Mail className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
@@ -139,10 +159,11 @@ export function Login() {
                 </label>
                 <button
                   type="button"
-                  onClick={() => toast('Password reset', 'info', 'Contact an administrator to reset your password.')}
-                  className="text-left text-sm font-medium text-blue-600 transition-colors hover:text-blue-700 sm:text-right"
+                  onClick={() => void onForgotPassword()}
+                  disabled={sendingReset}
+                  className="text-left text-sm font-medium text-blue-600 transition-colors hover:text-blue-700 disabled:cursor-wait disabled:opacity-60 sm:text-right"
                 >
-                  Forgot password?
+                  {sendingReset ? 'Sending reset email...' : 'Forgot password?'}
                 </button>
               </div>
 

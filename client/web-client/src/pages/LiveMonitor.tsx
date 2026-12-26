@@ -25,8 +25,8 @@ type MonitorCamera = {
 }
 function roleForCamera(camera: { id: string; name: string } | undefined, index: number): CameraRole {
   if (!camera) return index === 0 ? 'entrance' : 'exit'
-  if (camera.id === 'CAM-01' || /entrance/i.test(camera.name)) return 'entrance'
-  if (camera.id === 'CAM-02' || /exit/i.test(camera.name)) return 'exit'
+  if (/entrance/i.test(camera.name)) return 'entrance'
+  if (/exit/i.test(camera.name)) return 'exit'
   return index === 0 ? 'entrance' : 'exit'
 }
 function roleLabel(role: CameraRole) { return role === 'entrance' ? 'Entrance Camera' : 'Exit Camera' }
@@ -97,7 +97,7 @@ export function LiveMonitor() {
     }))
     return data.cameras.map(c => ({
       id: c.id, name: c.name, location: c.location, gateId: c.gateId, status: c.status,
-      sourceUrl: '', sourceType: 'http-snapshot' as SourceType, enabled: true, runtime: null,
+      sourceUrl: c.sourceUrl, sourceType: normalizeSourceType(c.sourceType), enabled: c.enabled, runtime: null,
     }))
   }, [apiCameras, data.cameras])
 
@@ -407,7 +407,11 @@ export function LiveMonitor() {
       toast('Unsupported image', 'error', 'Use JPEG, PNG, WEBP, or BMP.')
       return
     }
-    const cameraId = activeCamera?.id || cameras[0]?.id || 'CAM-01'
+    const cameraId = activeCamera?.id || cameras[0]?.id
+    if (!cameraId) {
+      toast('No camera selected', 'error', 'Load a camera from the API before analyzing an image.')
+      return
+    }
     const cam = cameras.find(c => c.id === cameraId)
     if (uploadPreview?.url) URL.revokeObjectURL(uploadPreview.url)
     const url = URL.createObjectURL(file)

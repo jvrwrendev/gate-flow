@@ -148,13 +148,14 @@ export const detectionApi = {
   }) => api.post<AnalyzeDetectionResponse>('/api/detections/analyze', body),
   clearSession: () => api.post<{ success: boolean; totalDetections: number; runtimeCleared?: boolean }>('/api/detections/clear'),
   gates: () => api.get<{ gates: any[] }>('/api/gates'),
+  gateDetails: (gateId: string) => api.get<{ gate: any; events: any[] }>(`/api/gates/${encodeURIComponent(gateId)}`),
   gateAction: (gateId: string, body: { action: 'OPEN' | 'CLOSE'; source?: string; actor?: string; vehicleAuthorized?: boolean; authorizationReason?: string; detectionEventId?: string }) =>
     api.post<any>(`/api/gates/${encodeURIComponent(gateId)}/action`, body),
 };
 
 export function directionForCamera(camera: { id?: string; name?: string } | undefined, fallback: 'ENTRY' | 'EXIT' = 'ENTRY'): 'ENTRY' | 'EXIT' {
   if (!camera) return fallback;
-  if (camera.id === 'CAM-01' || /\bentrance\b|\bentry\b|\binbound\b/i.test(camera.name || '')) return 'ENTRY';
-  if (camera.id === 'CAM-02' || /\bexit\b|\begress\b|\boutbound\b/i.test(camera.name || '')) return 'EXIT';
+  if (/\bentrance\b|\bentry\b|\binbound\b/i.test(camera.name || '')) return 'ENTRY';
+  if (/\bexit\b|\begress\b|\boutbound\b/i.test(camera.name || '')) return 'EXIT';
   return fallback;
 }

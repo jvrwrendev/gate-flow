@@ -26,8 +26,8 @@ type WorkflowAction = 'verify' | 'approve' | 'reject'
 
 export function Applications() {
   const navigate = useNavigate()
-  const { data, setData, audit } = useApp(); const { toast } = useToast()
-  const { can, user } = usePermissions()
+  const { data } = useApp(); const { toast } = useToast()
+  const { can } = usePermissions()
   const [tab, setTab] = useState('Pending Verification'); const [search, setSearch] = useState(''); const [addOpen, setAddOpen] = useState(false)
   const [confirm, setConfirm] = useState<{ id: string; action: WorkflowAction } | null>(null); const [remarks, setRemarks] = useState('')
   const form = useForm<V>({ resolver: zodResolver(schema), defaultValues: { ownerName: '', email: '', phone: '+63 ', plate: '', type: 'Sedan', model: '', color: 'White', purpose: 'Resident vehicle registration', remarks: '' } })
@@ -45,44 +45,31 @@ export function Applications() {
     Rejected: data.applications.filter(a => a.status === 'Rejected').length,
   }
 
-  const actorName = user?.name || 'System'
-  const now = () => new Date().toISOString()
-
-  const verify = (app: Application, remark: string) => {
+  const verify = (app: Application, _remark: string) => {
     if (!canVerify) { toast('Permission denied', 'error', 'You cannot verify applications.'); return }
-    setData(prev => ({ ...prev, applications: prev.applications.map(a => a.id === app.id ? { ...a, status: 'Pending Approval', remarks: remark || 'Verified. Awaiting final approval.', verifiedAt: now(), verifiedBy: actorName } : a) }))
-    audit('Verified application', 'Vehicle Applications', `${app.reference} verified by ${actorName}`, 'Success', app.id)
-    toast('Application verified', 'success', app.reference)
+    toast('Not available in this client', 'info', `Application ${app.reference} was not verified: no applications backend API is connected.`)
   }
 
-  const approve = (app: Application, remark: string) => {
+  const approve = (app: Application, _remark: string) => {
     if (!canApprove) { toast('Permission denied', 'error', 'You cannot approve applications.'); return }
-    setData(prev => ({
-      ...prev,
-      applications: prev.applications.map(a => a.id === app.id ? { ...a, status: 'Approved', remarks: remark || 'Approved after review.', approvedAt: now(), approvedBy: actorName } : a),
-      vehicles: prev.vehicles.some(v => v.plate === app.plate) ? prev.vehicles : [{ id: `VH-${Date.now().toString().slice(-5)}`, plate: app.plate, ownerId: app.ownerId, ownerName: app.ownerName, contact: app.phone, type: app.type, model: app.model, color: app.color, registrationDate: new Date().toISOString().slice(0, 10), status: 'Authorized' }, ...prev.vehicles],
-    }))
-    audit('Approved application', 'Vehicle Applications', `${app.reference} approved by ${actorName}`, 'Success', app.id)
-    toast('Application approved', 'success', app.reference)
+    toast('Not available in this client', 'info', `Application ${app.reference} was not approved: no applications backend API is connected.`)
   }
 
-  const reject = (app: Application, remark: string) => {
+  const reject = (app: Application, _remark: string) => {
     if (!canReject) { toast('Permission denied', 'error', 'You cannot reject applications.'); return }
-    setData(prev => ({ ...prev, applications: prev.applications.map(a => a.id === app.id ? { ...a, status: 'Rejected', remarks: remark || 'Application rejected.', rejectionReason: remark || 'Application rejected.', rejectedAt: now(), rejectedBy: actorName } : a) }))
-    audit('Rejected application', 'Vehicle Applications', `${app.reference} rejected by ${actorName}`, 'Success', app.id)
-    toast('Application rejected', 'error', app.reference)
+    toast('Not available in this client', 'info', `Application ${app.reference} was not rejected: no applications backend API is connected.`)
   }
 
   const submitAdd = (values: V) => {
     if (!canCreate) { toast('Permission denied', 'error', 'You cannot create applications.'); return }
-    const record: Application = { id: `APP-${Date.now().toString().slice(-4)}`, reference: `VA-2026-${Math.floor(1000 + Math.random() * 9000)}`, ownerId: `OW-${Date.now().toString().slice(-3)}`, ownerName: values.ownerName, email: values.email, phone: values.phone, plate: values.plate.toUpperCase(), type: values.type as any, model: values.model, color: values.color as any, submitted: new Date().toISOString(), status: 'Pending Verification', remarks: values.remarks, purpose: values.purpose }
-    setData(prev => ({ ...prev, applications: [record, ...prev.applications] })); audit('Submitted application', 'Vehicle Applications', record.reference, 'Success', record.id); toast('Application submitted', 'success', record.reference); setAddOpen(false)
+    toast('Not available in this client', 'info', `Application for ${values.plate.toUpperCase()} was not submitted: no applications backend API is connected.`)
+    setAddOpen(false)
   }
 
   return <div className="space-y-5">
-    <PageHeader title="Vehicle Applications" description="Verify, approve, or reject vehicle registration applications." actions={canCreate ? <Button onClick={() => { form.reset(); setAddOpen(true) }}><Plus className="h-4 w-4" />New Application</Button> : undefined} />
+    <PageHeader title="Vehicle Applications" description="Vehicle application records are read-only until an applications backend API is connected." actions={canCreate ? <Button onClick={() => { form.reset(); setAddOpen(true) }}><Plus className="h-4 w-4" />New Application</Button> : undefined} />
     <Card><CardContent className="space-y-4"><div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"><Tabs items={[{ value: 'Pending Verification', label: 'Verification', count: counts['Pending Verification'] }, { value: 'Pending Approval', label: 'Approval', count: counts['Pending Approval'] }, { value: 'Approved', label: 'Approved', count: counts.Approved }, { value: 'Rejected', label: 'Rejected', count: counts.Rejected }]} value={tab} onChange={setTab} /><div className="relative max-w-sm"><Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" /><Input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search applications..." className="pl-9" /></div></div>
-      <DataTable data={filtered} onRowClick={a => navigate(`/applications/${a.id}`)} columns={[
+      <DataTable data={filtered} onRowClick={a => navigate(`/applications/${a.id}`)} emptyTitle="No applications found" emptyDescription="Vehicle applications are read-only until an applications backend API is connected." columns={[
         { key: 'reference', header: 'Reference', render: a => <span className="font-mono font-semibold">{a.reference}</span>, value: a => a.reference },
         { key: 'owner', header: 'Owner', render: a => <div><p className="font-medium">{a.ownerName}</p><p className="text-xs text-slate-500">{a.email}</p></div>, value: a => a.ownerName },
         { key: 'plate', header: 'Plate', render: a => a.plate, value: a => a.plate },
