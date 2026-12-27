@@ -3,11 +3,12 @@
 ## Architecture
 
 - `web` (`client/web-client/Dockerfile`): multi-stage build (`node:24-bookworm-slim` -> `nginx:alpine`) serving the Vite/React SPA on port `80` (mapped to host `8080`). SPA routing uses Nginx `try_files` fallback.
-- `api` (`api/Dockerfile`): Node.js 24 API (`node --experimental-strip-types src/index.ts`, native `node:sqlite`) on port `4000`. The same container includes a Python virtualenv (`/opt/venv`) used by existing Node subprocess services:
+- `api` (`api/Dockerfile`): Node.js 24 API (`node --experimental-strip-types src/index.ts`) on port `4000`. The same container includes a Python virtualenv (`/opt/venv`) used by existing Node subprocess services:
   - YOLO11 plate detection: `api/src/services/inference/yolo_plate_detect.py`
   - PaddleOCR: `api/src/services/ocr/paddle_ocr.py`
 - No separate AI microservice is created. The existing Node->Python subprocess architecture is preserved.
-- SQLite DB is persisted via host bind mount: `./api/data:/app/api/data` (keeps existing `gateguard.db` and WAL/SHM files).
+- Recognition logs (`detection_events` / `detection_boxes`) are stored in Supabase; apply `supabase/migrations/20261227000000_detection_logs.sql` and configure server-only `SUPABASE_URL` + `SUPABASE_SERVICE_ROLE_KEY` in `api/.env`.
+- Recognition logs, API config state (cameras/gates/settings/models), and capture images are persisted in Supabase (DB + Storage). The API container no longer uses a local SQLite DB.
 - Model file is baked into image (`api/best.pt`) and also selectable via `YOLO_MODEL_PATH`.
 
 ## Prerequisites
@@ -56,7 +57,9 @@ The browser uses `VITE_API_BASE_URL` baked at frontend build time (default `http
 
 ## Supabase authentication setup
 
-Apply `supabase/migrations/20261226000000_profiles.sql` in Supabase (SQL Editor or `supabase db push`). It creates the `profiles` table, RLS policies, auth trigger, and guarded RPCs for profile updates, admin updates, and last-login tracking.
+Apply both Supabase migrations in order (SQL Editor or `supabase db push`):
+- `supabase/migrations/20261226000000_profiles.sql`: `profiles` table, RLS policies, auth trigger, and guarded RPCs for profile updates, admin updates, and last-login tracking.
+- `supabase/migrations/20261227000000_detection_logs.sql`: recognition log tables (`detection_events`, `detection_boxes`) and service-role-only access.
 
 In Supabase Dashboard -> Authentication -> URL Configuration -> Redirect URLs, add the password-recovery redirect for each origin you use:
 
@@ -90,7 +93,8 @@ For local Vite development, put `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` in
 
 ## Environment notes
 
-- Secrets stay in `api/.env` (loaded by Compose `env_file`), not in Dockerfiles/image layers.
+- Secrets stay in `api/.env` (loaded by Compose `env_file`), not in Dockerfiles/image layers. `SUPABASE_SERVICE_ROLE_KEY` is server-only and must never be passed to the `web` build or any `VITE_` variable.
+- Recognition log rows and API state live in Supabase tables; capture images are stored in Supabase Storage (`SUPABASE_CAPTURE_BUCKET`, default `detection-captures`) and served through the API image endpoint.
 - The web image receives only the public `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` as build args. Never provide `SUPABASE_SERVICE_ROLE_KEY` to the web build or browser.
 - The web client no longer uses seeded mock data or persists application records in `localStorage`. Modules without a backend endpoint are read-only/empty; gate/camera controls, detection settings/logs, models, and Supabase profiles are live API-backed.
 - Container overrides host-specific Python paths:
@@ -165,7 +169,7 @@ req = urllib.request.Request('http://localhost:4000/api/detections/analyze', dat
 print(json.dumps(json.loads(urllib.request.urlopen(req, timeout=180).read()), indent=2)[:2000])
 PY
 
-# 10) SQLite persistence (restart and confirm DB still present)
+# 10) Local config DB + captured image persistence (restart and confirm files still present)
 docker compose exec -T api ls -la /app/api/data
 docker compose restart api
 docker compose exec -T api ls -la /app/api/data
@@ -175,16 +179,16 @@ docker compose -f docker-compose.yml -f docker-compose.gpu.yml exec -T api /opt/
 docker compose -f docker-compose.yml -f docker-compose.gpu.yml exec -T api nvidia-smi
 ```
 
-## Backup SQLite database
+## Backup local API data and Supabase recognition logs
 
 ```bash
-# Safe offline backup (stop API first)
+# Safe offline backup of local config DB and captured images (stop API first)
 docker compose stop api
-cp ./api/data/gateguard.db ./api/data/gateguard.db.backup.$(date +%Y%m%d-%H%M%S)
 # also copy WAL/SHM if present
-cp ./api/data/gateguard.db-wal ./api/data/gateguard.db-wal.backup.$(date +%Y%m%d-%H%M%S) 2>/dev/null || true
-cp ./api/data/gateguard.db-shm ./api/data/gateguard.db-shm.backup.$(date +%Y%m%d-%H%M%S) 2>/dev/null || true
 docker compose start api
+
+# Recognition log rows are in Supabase (detection_events / detection_boxes);
+# back up the Supabase project/DB separately.
 ```
 
 ## Camera notes

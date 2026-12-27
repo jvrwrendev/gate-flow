@@ -67,7 +67,7 @@ export function RecognitionLogs() {
   }
 
   return <div className="space-y-5">
-    <PageHeader title="Recognition Logs" description="Persisted vehicle and plate captures saved automatically in SQLite, including vehicle and plate images." actions={<div className="flex gap-2"><Button variant="outline" onClick={load}><RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />Refresh</Button><Button variant="outline" onClick={exportCsv}><Download className="h-4 w-4" />Export CSV</Button></div>} />
+    <PageHeader title="Recognition Logs" description="Persisted vehicle and plate captures saved automatically in Supabase, including vehicle and plate images." actions={<div className="flex gap-2"><Button variant="outline" onClick={load}><RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />Refresh</Button><Button variant="outline" onClick={exportCsv}><Download className="h-4 w-4" />Export CSV</Button></div>} />
     <Card><CardContent className="space-y-4">
       <div className="grid gap-3 md:grid-cols-3 lg:grid-cols-6">
         <div className="relative"><Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" /><Input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search plate/camera/class..." className="pl-9" /></div>

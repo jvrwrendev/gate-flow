@@ -35,18 +35,21 @@ WORKDIR /app/api
 COPY api/requirements.txt /tmp/requirements.txt
 RUN pip install -r /tmp/requirements.txt
 
+# Install API Node dependencies (Supabase client) before copying source for better layer caching.
+COPY api/package.json api/package-lock.json ./
+RUN npm ci --omit=dev --no-audit --no-fund
+
 # Copy API source (includes best.pt and python scripts). DB files are mounted at runtime.
 COPY api/ ./
 
-# Ensure SQLite data dir and AI model caches exist and are writable by non-root runtime user.
-RUN mkdir -p /app/api/data /home/node/.paddlex /home/node/.paddleocr /home/node/.config/Ultralytics /home/node/.cache \
+# Ensure AI model caches exist and are writable by non-root runtime user.
+RUN mkdir -p /home/node/.paddlex /home/node/.paddleocr /home/node/.config/Ultralytics /home/node/.cache \
   && chown -R node:node /app/api /opt/venv /home/node
 
 USER node
 
 ENV NODE_ENV=production \
     PORT=4000 \
-    DATABASE_URL=./data/gateguard.db \
     YOLO_MODEL_PATH=./best.pt \
     YOLO_PYTHON=/opt/venv/bin/python \
     PADDLEOCR_PYTHON=/opt/venv/bin/python \

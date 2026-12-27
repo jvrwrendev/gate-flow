@@ -13,7 +13,9 @@ export type PlateDetectorProvider = 'yolo11' | 'roboflow_workflow';
 
 export const env = {
   port: num('PORT', 4000),
-  databaseUrl: process.env.DATABASE_URL || './data/gateguard.db',
+  supabaseUrl: (process.env.SUPABASE_URL || '').trim(),
+  supabaseServiceRoleKey: (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim(),
+  supabaseCaptureBucket: (process.env.SUPABASE_CAPTURE_BUCKET || 'detection-captures').trim(),
   appOrigin: process.env.APP_ORIGIN || 'http://localhost:5173',
   aiProvider: (process.env.AI_PROVIDER || 'roboflow') as AiProviderName,
   roboflowApiKey: process.env.ROBOFLOW_API_KEY || '',
@@ -39,8 +41,6 @@ export const env = {
   duplicateWindowSeconds: Math.max(1, num('DETECTION_DUPLICATE_WINDOW_SECONDS', 15)),
   cameraFrameSampleMs: Math.max(500, num('CAMERA_FRAME_SAMPLE_MS', 1500)),
   ffmpegPath: process.env.FFMPEG_PATH || 'ffmpeg',
-  // Persistent capture storage (relative paths are resolved from the API cwd).
-  captureStorageDir: (process.env.CAPTURE_STORAGE_DIR || './data/captures').trim(),
   // Passage tracking: wait for a vehicle to be absent before allowing a new passage.
   trackExitMs: Math.max(1000, num('TRACK_EXIT_MS', 3500)),
   trackCooldownMs: Math.max(0, num('TRACK_COOLDOWN_MS', 1200)),

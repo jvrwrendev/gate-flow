@@ -1,5 +1,4 @@
-import { db } from '../../db/database.ts';
-import { uid } from '../../utils/id.ts';
+import { getGate as getGateRow, updateGate, insertGateEvent, listGateEvents as listGateEventRows } from '../store.ts';
 
 export type GateDecisionInput = {
   gateId: string;
@@ -20,66 +19,73 @@ export type GateDecision = {
   gate: any;
 };
 
-function getGate(gateId: string) {
-  return db.prepare('SELECT * FROM gates WHERE id = ?').get(gateId) as any;
+async function getGate(gateId: string) {
+  return getGateRow(gateId);
 }
 
-export function evaluateGateAction(input: GateDecisionInput): GateDecision {
-  const gate = getGate(input.gateId);
+export async function evaluateGateAction(input: GateDecisionInput): Promise<GateDecision> {
+  const gate = await getGate(input.gateId);
   if (!gate) return { allowed: false, action: input.requestedAction, reason: `Gate ${input.gateId} not found.`, gate: null };
   if (gate.status !== 'Online') return { allowed: false, action: input.requestedAction, reason: 'Gate is offline.', gate };
 
   if (input.requestedAction === 'OPEN') {
     if (gate.barrier === 'OPEN') return { allowed: true, action: 'OPEN', reason: 'Gate is already open.', gate };
-    // AI-driven open requires explicit authorization; never open on classification alone.
+    // AI-driven open requires explicit authorization, not just classification.
     if (input.source === 'ai' && !input.vehicleAuthorized) {
-      return { allowed: false, action: 'OPEN', reason: input.authorizationReason || 'Vehicle detected but authorization not verified. Classification alone cannot open the barrier.', gate };
+      return { allowed: false, action: 'OPEN', reason: 'AI classification alone is not authorization. Manual guard verification required.', gate };
     }
-    return { allowed: true, action: 'OPEN', reason: input.authorizationReason || 'Open action allowed.', gate };
+    if (gate.mode === 'MANUAL' && input.source === 'ai') {
+      return { allowed: false, action: 'OPEN', reason: 'Gate is in MANUAL mode; AI cannot auto-open.', gate };
+    }
+    if (gate.safety_sensor_status === 'Blocked') {
+      return { allowed: false, action: 'OPEN', reason: 'Safety sensor is blocked; cannot open.', gate };
+    }
+    const authNote = input.authorizationReason ? ` (${input.authorizationReason})` : '';
+    return { allowed: true, action: 'OPEN', reason: `Open allowed${authNote}.`, gate };
   }
 
   // CLOSE
   if (gate.barrier === 'CLOSED') return { allowed: true, action: 'CLOSE', reason: 'Gate is already closed.', gate };
-  if (Number(gate.vehicle_presence_detected) === 1 || gate.safety_sensor_status === 'Vehicle Detected' || gate.safety_sensor_status === 'Blocked') {
-    return { allowed: false, action: 'CLOSE', reason: 'Cannot close: safety sensor detects vehicle/presence in the barrier path.', gate };
+  if (gate.vehicle_presence_detected) {
+    return { allowed: false, action: 'CLOSE', reason: 'Vehicle presence detected; cannot close.', gate };
   }
-  return { allowed: true, action: 'CLOSE', reason: 'Close action allowed.', gate };
+  if (gate.safety_sensor_status === 'Blocked') {
+    return { allowed: false, action: 'CLOSE', reason: 'Safety sensor is blocked; cannot close.', gate };
+  }
+  return { allowed: true, action: 'CLOSE', reason: 'Close allowed.', gate };
 }
 
-export function applyGateAction(input: GateDecisionInput): GateDecision {
-  const decision = evaluateGateAction(input);
+export async function applyGateAction(decision: GateDecision, input: GateDecisionInput): Promise<GateDecision> {
   const now = new Date().toISOString();
+  const result = decision.allowed ? 'Success' : 'Failed';
   if (decision.allowed) {
-    if (input.requestedAction === 'OPEN') {
-      db.prepare(`UPDATE gates SET barrier='OPEN', last_activity=? WHERE id=?`).run(now, input.gateId);
-    } else {
-      db.prepare(`UPDATE gates SET barrier='CLOSED', last_activity=? WHERE id=?`).run(now, input.gateId);
-    }
+    await updateGate(input.gateId, { barrier: input.requestedAction === 'OPEN' ? 'OPEN' : 'CLOSED', last_activity: now });
   }
-  db.prepare(`INSERT INTO gate_events (id,timestamp,gate_id,action,source,actor,result,details,detection_event_id)
-    VALUES (@id,@timestamp,@gate_id,@action,@source,@actor,@result,@details,@detection_event_id)`).run({
-    id: uid('GEVT'),
+  await insertGateEvent({
     timestamp: now,
     gate_id: input.gateId,
     action: input.requestedAction,
     source: input.source,
-    actor: input.actor || null,
-    result: decision.allowed ? 'ALLOWED' : 'BLOCKED',
+    actor: input.actor || (input.source === 'ai' ? 'system:ai' : 'operator'),
+    result,
     details: decision.reason,
     detection_event_id: input.detectionEventId || null,
   });
-  return { ...decision, gate: getGate(input.gateId) };
+  const gate = await getGate(input.gateId);
+  return { ...decision, gate };
 }
 
-export function setGateSafety(gateId: string, vehiclePresenceDetected: boolean, safetySensorStatus?: string) {
-  const now = new Date().toISOString();
-  db.prepare(`UPDATE gates SET vehicle_presence_detected=?, safety_sensor_status=?, last_activity=? WHERE id=?`)
-    .run(vehiclePresenceDetected ? 1 : 0, safetySensorStatus || (vehiclePresenceDetected ? 'Vehicle Detected' : 'Clear'), now, gateId);
+export async function setGateSafety(gateId: string, patch: { safetySensorStatus?: string; vehiclePresenceDetected?: boolean; mode?: string }) {
+  const gate = await getGate(gateId);
+  if (!gate) return null;
+  const next: Record<string, any> = { last_activity: new Date().toISOString() };
+  if (patch.safetySensorStatus !== undefined) next.safety_sensor_status = patch.safetySensorStatus;
+  if (patch.vehiclePresenceDetected !== undefined) next.vehicle_presence_detected = patch.vehiclePresenceDetected;
+  if (patch.mode !== undefined) next.mode = patch.mode;
+  await updateGate(gateId, next);
   return getGate(gateId);
 }
 
-export function listGateEvents(gateId?: string, limit = 50) {
-  const lim = Math.max(1, Math.min(200, limit));
-  if (gateId) return db.prepare(`SELECT * FROM gate_events WHERE gate_id=? ORDER BY timestamp DESC LIMIT ?`).all(gateId, lim);
-  return db.prepare(`SELECT * FROM gate_events ORDER BY timestamp DESC LIMIT ?`).all(lim);
+export async function listGateEvents(gateId?: string, limit = 50) {
+  return listGateEventRows(gateId, limit);
 }

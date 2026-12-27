@@ -1,5 +1,5 @@
 import { env } from '../../config/env.ts';
-import { getSetting } from '../../db/database.ts';
+import { getSetting } from '../store.ts';
 import { listCameras, captureCameraFrame } from './CameraFrameService.ts';
 import { detectFromImage } from '../detection/VehicleDetectionService.ts';
 
@@ -29,12 +29,12 @@ async function tickCamera(cameraId: string) {
   }
 }
 
-export function startCameraPolling() {
+export async function startCameraPolling() {
   if (running) return;
   running = true;
-  const settings = getSetting('detection', { frameSampleMs: env.cameraFrameSampleMs });
+  const settings = await getSetting<any>('detection', { frameSampleMs: env.cameraFrameSampleMs });
   const interval = Math.max(1000, Number((settings as any).frameSampleMs || env.cameraFrameSampleMs));
-  const cams = listCameras().filter(c => {
+  const cams = (await listCameras()).filter((c) => {
     const t = (c.source_type || '').toLowerCase();
     if (t === 'usb-browser' || t === 'usb') return false; // browser-captured
     return c.enabled && Boolean(c.source_url);

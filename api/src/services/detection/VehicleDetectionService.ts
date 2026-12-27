@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { getSetting } from '../../db/database.ts';
+import { getSetting } from '../store.ts';
 import { env } from '../../config/env.ts';
 import { getInferenceProvider } from '../inference/index.ts';
 import type { DetectionBox } from '../inference/types.ts';
@@ -75,9 +75,9 @@ const tracker = new PassageTracker({
 const captureSummaryByTrack = new Map<string, CaptureSummary>();
 const MAX_SUMMARY_CACHE = 512;
 
-ensureCaptureStorage();
+void ensureCaptureStorage();
 
-function getSettings(): DetectionSettings {
+async function getSettings(): Promise<DetectionSettings> {
   return getSetting<DetectionSettings>('detection', {
     confidenceThreshold: env.confidenceThreshold,
     duplicateWindowSeconds: env.duplicateWindowSeconds,
@@ -93,7 +93,7 @@ function primaryFromBoxes<T extends { confidence: number }>(boxes: T[]): T | nul
   return [...boxes].sort((a, b) => b.confidence - a.confidence)[0];
 }
 
-export function getSessionDetectionCount() {
+export async function getSessionDetectionCount() {
   return getCaptureCount();
 }
 
@@ -106,11 +106,11 @@ export function clearRuntimeDetectionState() {
   clearSessionDetections();
 }
 
-export function listDetectionEvents(limit = 50, cameraId?: string) {
+export async function listDetectionEvents(limit = 50, cameraId?: string) {
   return listCaptureEvents(limit, cameraId);
 }
 
-export function getDetectionEvent(id: string) {
+export async function getDetectionEvent(id: string) {
   return getCaptureEvent(id);
 }
 
@@ -658,7 +658,7 @@ async function persistObservation(args: {
   } = args;
   const isUpdate = Boolean(track.captureId && track.hasRecord);
   const eventId = track.captureId || `DET-${Date.now()}-${randomUUID().slice(0, 8)}`;
-  const previous = isUpdate ? existingRecord || getCaptureEvent(eventId) : existingRecord;
+  const previous = isUpdate ? existingRecord || await getCaptureEvent(eventId) : existingRecord;
   const timestamp = isUpdate && previous ? previous.timestamp : observation.timestamp;
   const fallbackPlateBase64 = plateExtraction.plate.croppedImage
     ? plateExtraction.plate.croppedImage.replace(/^data:[^;]+;base64,/, '')
@@ -726,7 +726,9 @@ async function persistObservation(args: {
     plate: { ...plateForRecord, croppedImage: null },
   };
 
-  const writeResult = isUpdate ? { created: false, record: updateCapture(eventId, writeInput) } : insertOrUpdateCapture(writeInput);
+  const writeResult = isUpdate
+    ? { created: false, record: await updateCapture(eventId, writeInput) }
+    : await insertOrUpdateCapture(writeInput);
   track.captureId = writeResult.record.id;
   track.hasRecord = true;
   const isNew = !isUpdate && writeResult.created;
@@ -748,12 +750,12 @@ export async function detectFromImage(input: {
   imageWidth?: number;
   imageHeight?: number;
 }): Promise<AnalyzeDetectionResult> {
-  const settings = getSettings();
+  const settings = await getSettings();
   const threshold = typeof input.confidenceThreshold === 'number'
     ? Math.max(0, Math.min(1, input.confidenceThreshold))
     : settings.confidenceThreshold;
 
-  const camera = getCamera(input.cameraId);
+  const camera = await getCamera(input.cameraId);
   const cameraName = input.cameraName || camera?.name || input.cameraId;
   const gateId = input.gateId ?? camera?.gate_id ?? null;
   const direction = input.direction || inferCameraDirection({ id: input.cameraId, name: cameraName }, gateId);
@@ -900,7 +902,7 @@ export async function detectFromImage(input: {
         const persisted = await persistObservation({
           track,
           observation: observationToPersist,
-          existingRecord: !needsCreate && track.captureId ? getCaptureEvent(track.captureId) : null,
+          existingRecord: !needsCreate && track.captureId ? await getCaptureEvent(track.captureId) : null,
           plateExtraction: plateExtractionWithDims,
           cameraId: input.cameraId,
           cameraName,
@@ -948,7 +950,7 @@ export async function detectFromImage(input: {
     // Duplicate frame for an already-persisted passage: no DB write, no notification.
     // Keep the saved capture metadata/image URLs, but use the current frame's geometry so the live
     // overlay remains aligned as the vehicle moves.
-    const existingRecord = track.captureId ? getCaptureEvent(track.captureId) : null;
+    const existingRecord = track.captureId ? await getCaptureEvent(track.captureId) : null;
     const basePlate: PlateResult = existingRecord?.plate || {
       status: 'No Plate Found',
       plateNumber: existingRecord?.plateNumber ?? null,

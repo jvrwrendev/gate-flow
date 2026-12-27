@@ -16,7 +16,6 @@ services:
       - ./api/.env
     environment:
       PORT: ${PORT:-4000}
-      DATABASE_URL: ${DATABASE_URL:-./data/gateguard.db}
       APP_ORIGIN: ${APP_ORIGIN:-http://localhost:8080}
       # Python runtimes inside container (override host-specific paths from api/.env)
       YOLO_PYTHON: /opt/venv/bin/python
@@ -24,11 +23,11 @@ services:
       YOLO_MODEL_PATH: ${YOLO_MODEL_PATH:-./best.pt}
       PLATE_DETECTOR_PROVIDER: ${PLATE_DETECTOR_PROVIDER:-yolo11}
       FFMPEG_PATH: ${FFMPEG_PATH:-ffmpeg}
+      # SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY / SUPABASE_CAPTURE_BUCKET come from api/.env (env_file).
+      # Do not default them here: compose interpolation would override env_file with empty values.
     ports:
       - "${API_PORT:-4000}:4000"
     volumes:
-      # Persist existing SQLite DB (WAL/SHM files stay alongside it). Do not replace this directory.
-      - ./api/data:/app/api/data
       # Persist model/runtime caches (PaddleOCR model downloads, Ultralytics settings/cache).
       - paddle_cache:/home/node/.paddlex
       - paddleocr_cache:/home/node/.paddleocr

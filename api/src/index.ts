@@ -1,7 +1,7 @@
 import http from 'node:http';
 import { URL } from 'node:url';
 import { assertRoboflowStartupConfig, env, roboflowComponentStatus } from './config/env.ts';
-import { db, seedIfEmpty, getSetting, setSetting } from './db/database.ts';
+import { seedIfEmpty, getSetting, setSetting, listModels, listGates } from './services/store.ts';
 import { sendJson, sendBuffer, readJsonBody, getAuthToken } from './utils/http.ts';
 import { getInferenceProvider } from './services/inference/index.ts';
 import { clearSessionDetections, detectFromImage, getDetectionEvent, getSessionDetectionCount, inferCameraDirection, listDetectionEvents } from './services/detection/VehicleDetectionService.ts';
@@ -9,12 +9,34 @@ import { ensureCaptureStorage, readCaptureImage } from './services/detection/Cap
 import { listCameras, getCamera, updateCamera, captureCameraFrame, getCameraRuntimeStatus } from './services/camera/CameraFrameService.ts';
 import { evaluateGateAction, applyGateAction, setGateSafety, listGateEvents } from './services/gate/GateDecisionService.ts';
 import { startCameraPolling } from './services/camera/CameraPollingService.ts';
+import { hasSupabaseDetectionsConfig } from './services/supabase.ts';
 
 assertRoboflowStartupConfig();
-seedIfEmpty();
-ensureCaptureStorage();
 
 const API_ACCESS_TOKEN = process.env.API_ACCESS_TOKEN || '';
+
+async function start() {
+  await seedIfEmpty();
+  await ensureCaptureStorage();
+  const server = http.createServer((req, res) => {
+    void handler(req, res).catch((err) => {
+      console.error('[api] unhandled request error', err);
+      if (!res.headersSent) sendJson(res, 500, { error: 'Internal server error' });
+    });
+  });
+  server.listen(env.port, () => {
+    console.log(`[api] listening on http://localhost:${env.port}`);
+    console.log(`[api] provider=${env.aiProvider} model=${env.roboflowModelId}/${env.roboflowModelVersion}`);
+    // AI testing mode: do not auto-poll cameras to avoid unnecessary API calls.
+    // startCameraPolling();
+  });
+}
+
+void start().catch((err) => {
+  console.error('[api] startup failed', err);
+  process.exit(1);
+});
+
 
 function setCors(req: http.IncomingMessage, res: http.ServerResponse) {
   const origin = req.headers.origin;
@@ -76,6 +98,10 @@ async function handler(req: http.IncomingMessage, res: http.ServerResponse) {
             issues: components.plateDetection.issues.map(i => i.message),
           },
           paddleOcrLocal: true,
+          detectionStorage: {
+            provider: 'supabase',
+            configured: hasSupabaseDetectionsConfig(),
+          },
         },
       });
     }
@@ -90,7 +116,7 @@ async function handler(req: http.IncomingMessage, res: http.ServerResponse) {
       let imageId = '';
       try { imageId = decodeURIComponent(imageMatch[1]); } catch { return notFound(res); }
       const kind = imageMatch[2];
-      const event = getDetectionEvent(imageId);
+      const event = await getDetectionEvent(imageId);
       if (!event) return notFound(res);
       const relativePath = kind === 'frame'
         ? event.snapshotPath
@@ -105,7 +131,7 @@ async function handler(req: http.IncomingMessage, res: http.ServerResponse) {
 
     // Models / AI status
     if (method === 'GET' && pathname === '/api/models') {
-      const models = db.prepare('SELECT * FROM ai_models ORDER BY created_at DESC').all();
+      const models = await listModels();
       const provider = getInferenceProvider();
       const health = await provider.health();
       return sendJson(res, 200, {
@@ -118,51 +144,52 @@ async function handler(req: http.IncomingMessage, res: http.ServerResponse) {
           workspace: env.roboflowWorkspace,
           workflowId: env.roboflowWorkflowId,
           lprEnabled: env.roboflowLprEnabled,
-          confidenceThreshold: getSetting('detection', { confidenceThreshold: env.confidenceThreshold }).confidenceThreshold,
-          sessionDetectionCount: getSessionDetectionCount(),
+          confidenceThreshold: (await getSetting<any>('detection', { confidenceThreshold: env.confidenceThreshold })).confidenceThreshold,
+          sessionDetectionCount: await getSessionDetectionCount(),
         },
       });
     }
 
     // Settings
     if (method === 'GET' && pathname === '/api/settings/detection') {
-      return sendJson(res, 200, getSetting('detection', { confidenceThreshold: env.confidenceThreshold, duplicateWindowSeconds: env.duplicateWindowSeconds, frameSampleMs: env.cameraFrameSampleMs, autoOpenOnAuthorized: false }));
+      return sendJson(res, 200, await getSetting('detection', { confidenceThreshold: env.confidenceThreshold, duplicateWindowSeconds: env.duplicateWindowSeconds, frameSampleMs: env.cameraFrameSampleMs, autoOpenOnAuthorized: false }));
     }
     if (method === 'PUT' && pathname === '/api/settings/detection') {
       const body = await readJsonBody<any>(req);
-      const current = getSetting('detection', { confidenceThreshold: env.confidenceThreshold, duplicateWindowSeconds: env.duplicateWindowSeconds, frameSampleMs: env.cameraFrameSampleMs, autoOpenOnAuthorized: false });
+      const current = await getSetting<any>('detection', { confidenceThreshold: env.confidenceThreshold, duplicateWindowSeconds: env.duplicateWindowSeconds, frameSampleMs: env.cameraFrameSampleMs, autoOpenOnAuthorized: false });
       const next = {
         confidenceThreshold: typeof body.confidenceThreshold === 'number' ? Math.max(0, Math.min(1, body.confidenceThreshold)) : current.confidenceThreshold,
         duplicateWindowSeconds: typeof body.duplicateWindowSeconds === 'number' ? Math.max(1, Math.floor(body.duplicateWindowSeconds)) : current.duplicateWindowSeconds,
         frameSampleMs: typeof body.frameSampleMs === 'number' ? Math.max(500, Math.floor(body.frameSampleMs)) : current.frameSampleMs,
         autoOpenOnAuthorized: typeof body.autoOpenOnAuthorized === 'boolean' ? body.autoOpenOnAuthorized : current.autoOpenOnAuthorized,
       };
-      setSetting('detection', next);
+      await setSetting('detection', next);
       return sendJson(res, 200, next);
     }
 
     // Cameras
     if (method === 'GET' && pathname === '/api/cameras') {
-      const cams = listCameras().map(c => ({ ...c, runtime: getCameraRuntimeStatus(c.id) || null }));
+      const camRows = await listCameras();
+      const cams = await Promise.all(camRows.map(async (c) => ({ ...c, runtime: (await getCameraRuntimeStatus(c.id)) || null })));
       return sendJson(res, 200, { cameras: cams });
     }
     const camId = parseId(pathname, '/api/cameras/');
     if (camId && method === 'GET' && pathname === `/api/cameras/${encodeURIComponent(camId)}`) {
-      const cam = getCamera(camId);
+      const cam = await getCamera(camId);
       if (!cam) return notFound(res);
-      return sendJson(res, 200, { ...cam, runtime: getCameraRuntimeStatus(camId) || null });
+      return sendJson(res, 200, { ...cam, runtime: (await getCameraRuntimeStatus(camId)) || null });
     }
     if (camId && method === 'PUT' && pathname === `/api/cameras/${encodeURIComponent(camId)}`) {
       const body = await readJsonBody<any>(req);
       const patch: any = { ...(body || {}) };
       const t = String(patch.source_type || '').toLowerCase();
       if (t === 'usb-browser' || t === 'usb') patch.source_url = ''; // no URL required for browser USB camera
-      const updated = updateCamera(camId, patch);
+      const updated = await updateCamera(camId, patch);
       if (!updated) return notFound(res);
       return sendJson(res, 200, updated);
     }
     if (camId && method === 'GET' && pathname === `/api/cameras/${encodeURIComponent(camId)}/snapshot`) {
-      const cam = getCamera(camId);
+      const cam = await getCamera(camId);
       if (!cam) return notFound(res);
       const t = (cam.source_type || '').toLowerCase();
       if (t === 'usb-browser' || t === 'usb') {
@@ -172,7 +199,7 @@ async function handler(req: http.IncomingMessage, res: http.ServerResponse) {
       return sendBuffer(res, 200, buffer, mimeType);
     }
     if (camId && method === 'POST' && pathname === `/api/cameras/${encodeURIComponent(camId)}/detect`) {
-      const cam = getCamera(camId);
+      const cam = await getCamera(camId);
       if (!cam) return notFound(res);
       const t = (cam.source_type || '').toLowerCase();
       if (t === 'usb-browser' || t === 'usb') {
@@ -205,25 +232,25 @@ async function handler(req: http.IncomingMessage, res: http.ServerResponse) {
         frameWidth: result.frameWidth,
         frameHeight: result.frameHeight,
         ...(result.persistenceError ? { persistenceError: result.persistenceError } : {}),
-        sessionDetectionCount: getSessionDetectionCount(),
+        sessionDetectionCount: await getSessionDetectionCount(),
       });
     }
 
-    // Detection history is persisted in SQLite; runtime state is separate from saved captures.
+    // Detection history is persisted in Supabase; runtime state is separate from saved captures.
     if (method === 'GET' && pathname === '/api/detections') {
       const limit = Number(url.searchParams.get('limit') || '50');
       const cameraId = url.searchParams.get('cameraId') || undefined;
-      return sendJson(res, 200, { detections: listDetectionEvents(limit, cameraId), totalDetections: getSessionDetectionCount() });
+      return sendJson(res, 200, { detections: await listDetectionEvents(limit, cameraId), totalDetections: await getSessionDetectionCount() });
     }
     if ((method === 'DELETE' || method === 'POST') && (pathname === '/api/detections/session' || pathname === '/api/detections/clear')) {
       // Clear only the live preview/tracker state. Saved detection history and image files are kept.
       clearSessionDetections();
-      return sendJson(res, 200, { success: true, cleared: true, runtimeCleared: true, totalDetections: getSessionDetectionCount() });
+      return sendJson(res, 200, { success: true, cleared: true, runtimeCleared: true, totalDetections: await getSessionDetectionCount() });
     }
     if (method === 'POST' && pathname === '/api/detections/analyze') {
       const body = await readJsonBody<any>(req, 12 * 1024 * 1024);
       const cameraId = String(body.cameraId || 'CAM-01');
-      const cam = getCamera(cameraId);
+      const cam = await getCamera(cameraId);
       const gateId = String(body.gateId || cam?.gate_id || 'GT-01');
       const cameraName = typeof body.cameraName === 'string' && body.cameraName.trim() ? body.cameraName.trim() : cam?.name;
       const direction = body.direction === 'EXIT' || body.direction === 'ENTRY'
@@ -266,46 +293,53 @@ async function handler(req: http.IncomingMessage, res: http.ServerResponse) {
         frameWidth: result.frameWidth,
         frameHeight: result.frameHeight,
         ...(result.persistenceError ? { persistenceError: result.persistenceError } : {}),
-        sessionDetectionCount: getSessionDetectionCount(),
+        sessionDetectionCount: await getSessionDetectionCount(),
       });
     }
     const detId = parseId(pathname, '/api/detections/');
     if (detId && method === 'GET' && pathname === `/api/detections/${encodeURIComponent(detId)}`) {
-      const event = getDetectionEvent(detId);
+      const event = await getDetectionEvent(detId);
       if (!event) return notFound(res);
       return sendJson(res, 200, event);
     }
 
     // Gates
     if (method === 'GET' && pathname === '/api/gates') {
-      const gates = db.prepare('SELECT * FROM gates ORDER BY id').all();
+      const gates = await listGates();
       return sendJson(res, 200, { gates });
     }
     const gateId = parseId(pathname, '/api/gates/');
     if (gateId && method === 'GET' && pathname === `/api/gates/${encodeURIComponent(gateId)}`) {
-      const gate = db.prepare('SELECT * FROM gates WHERE id=?').get(gateId);
+      const gates = await listGates();
+      const gate = gates.find((g: any) => g.id === gateId) || null;
       if (!gate) return notFound(res);
-      const events = listGateEvents(gateId, 20);
+      const events = await listGateEvents(gateId, 20);
       return sendJson(res, 200, { gate, events });
     }
     if (gateId && method === 'POST' && pathname === `/api/gates/${encodeURIComponent(gateId)}/evaluate`) {
       const body = await readJsonBody<any>(req);
-      const decision = evaluateGateAction({ gateId, requestedAction: body.action === 'CLOSE' ? 'CLOSE' : 'OPEN', actor: body.actor, source: body.source || 'manual', vehicleAuthorized: Boolean(body.vehicleAuthorized), authorizationReason: body.authorizationReason, detectionEventId: body.detectionEventId });
+      const decision = await evaluateGateAction({ gateId, requestedAction: body.action === 'CLOSE' ? 'CLOSE' : 'OPEN', actor: body.actor, source: body.source || 'manual', vehicleAuthorized: Boolean(body.vehicleAuthorized), authorizationReason: body.authorizationReason, detectionEventId: body.detectionEventId });
       return sendJson(res, 200, decision);
     }
     if (gateId && method === 'POST' && pathname === `/api/gates/${encodeURIComponent(gateId)}/action`) {
       const body = await readJsonBody<any>(req);
-      const decision = applyGateAction({ gateId, requestedAction: body.action === 'CLOSE' ? 'CLOSE' : 'OPEN', actor: body.actor, source: body.source || 'manual', vehicleAuthorized: Boolean(body.vehicleAuthorized), authorizationReason: body.authorizationReason, detectionEventId: body.detectionEventId });
+      const decisionInput = { gateId, requestedAction: (body.action === 'CLOSE' ? 'CLOSE' : 'OPEN') as 'OPEN'|'CLOSE', actor: body.actor, source: (body.source || 'manual') as 'ai'|'manual'|'system', vehicleAuthorized: Boolean(body.vehicleAuthorized), authorizationReason: body.authorizationReason, detectionEventId: body.detectionEventId };
+      const evaluated = await evaluateGateAction(decisionInput);
+      const decision = await applyGateAction(evaluated, decisionInput);
       return sendJson(res, decision.allowed ? 200 : 409, decision);
     }
     if (gateId && method === 'POST' && pathname === `/api/gates/${encodeURIComponent(gateId)}/safety`) {
       const body = await readJsonBody<any>(req);
-      const gate = setGateSafety(gateId, Boolean(body.vehiclePresenceDetected), body.safetySensorStatus);
+      const gate = await setGateSafety(gateId, {
+        vehiclePresenceDetected: typeof body.vehiclePresenceDetected === 'boolean' ? body.vehiclePresenceDetected : undefined,
+        safetySensorStatus: typeof body.safetySensorStatus === 'string' ? body.safetySensorStatus : undefined,
+        mode: typeof body.mode === 'string' ? body.mode : undefined,
+      });
       if (!gate) return notFound(res);
       return sendJson(res, 200, { gate });
     }
     if (gateId && method === 'GET' && pathname === `/api/gates/${encodeURIComponent(gateId)}/events`) {
-      return sendJson(res, 200, { events: listGateEvents(gateId, Number(url.searchParams.get('limit') || '50')) });
+      return sendJson(res, 200, { events: await listGateEvents(gateId, Number(url.searchParams.get('limit') || '50')) });
     }
 
     return notFound(res);
@@ -317,21 +351,3 @@ async function handler(req: http.IncomingMessage, res: http.ServerResponse) {
   }
 }
 
-const server = http.createServer((req, res) => {
-  handler(req, res).catch((e) => {
-    console.error('[api] unhandled', e);
-    if (!res.headersSent) sendJson(res, 500, { error: 'Internal server error' });
-  });
-});
-
-server.listen(env.port, () => {
-  console.log(`[gateguard-api] listening on http://localhost:${env.port}`);
-  console.log(`[gateguard-api] provider=${env.aiProvider} model=${env.roboflowModelId}/${env.roboflowModelVersion}`);
-  // AI testing mode: do not auto-poll cameras to avoid unnecessary API calls / DB usage.
-  // Manual Start Detection (USB browser) and camera detect/upload endpoints remain available.
-  if (process.env.ENABLE_CAMERA_POLLING === 'true') {
-    try { startCameraPolling(); } catch (e) { console.warn('[gateguard-api] polling not started', (e as any)?.message || e); }
-  } else {
-    console.log('[gateguard-api] camera polling disabled (testing mode)');
-  }
-});
