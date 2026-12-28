@@ -138,39 +138,58 @@ export async function saveCaptureImages(input: SaveCaptureImagesInput): Promise<
     await writeFile(framePath, frameBuffer);
 
     const helper = await runMediaHelper(['--input', framePath, '--vehicle-out', vehiclePath, '--plate-out', platePath, '--vehicle-box', boxArg(input.vehicleBox), '--plate-box', boxArg(input.plateBox)]);
-    const frameObject = `${prefix}/${frameName}`;
-    await uploadObject(frameObject, frameBuffer, mimeForPath(framePath));
-    result.snapshotPath = frameObject;
-    result.vehicleImagePath = frameObject;
 
+    // Prepare local artifacts first; only upload after required images exist.
+    let vehicleBuffer: Buffer | null = null;
+    let plateBuffer: Buffer | null = null;
     if (helper.success) {
       if (helper.vehicleCropped) {
         const buf = await readFile(vehiclePath).catch(() => null);
-        if (buf && buf.length > 0) { const object = `${prefix}/${vehicleName}`; await uploadObject(object, buf, 'image/jpeg'); result.vehicleImagePath = object; }
+        if (buf && buf.length > 0) vehicleBuffer = buf;
       }
       if (helper.plateCropped) {
         const buf = await readFile(platePath).catch(() => null);
-        if (buf && buf.length > 0) { const object = `${prefix}/${plateName}`; await uploadObject(object, buf, 'image/jpeg'); result.plateImagePath = object; }
+        if (buf && buf.length > 0) plateBuffer = buf;
       }
       if (helper.color && VALID_COLORS.has(String(helper.color))) result.vehicleColor = String(helper.color);
     } else {
       errors.push(helper.error || 'Media helper failed');
     }
 
-    if (!result.plateImagePath && input.plateFallbackBase64) {
+    if (!plateBuffer && input.plateFallbackBase64) {
       try {
-        const plateBuffer = decodeBase64Image(input.plateFallbackBase64);
-        if (plateBuffer.length > 0) {
-          const object = `${prefix}/${plateName}`;
-          await uploadObject(object, plateBuffer, input.plateFallbackMimeType || 'image/jpeg');
-          result.plateImagePath = object;
-        }
+        const fallback = decodeBase64Image(input.plateFallbackBase64);
+        if (fallback.length > 0) plateBuffer = fallback;
       } catch (error: any) {
         errors.push(`Plate crop fallback failed: ${error?.message || 'unknown error'}`);
       }
     }
+
+    if (!vehicleBuffer) vehicleBuffer = frameBuffer; // full-frame fallback for vehicle image
+    if (!plateBuffer) {
+      errors.push('Plate image is required but was not available.');
+      return result;
+    }
+
+    const frameObject = `${prefix}/${frameName}`;
+    const vehicleObject = `${prefix}/${vehicleName}`;
+    const plateObject = `${prefix}/${plateName}`;
+
+    await uploadObject(frameObject, frameBuffer, mimeForPath(framePath));
+    result.snapshotPath = frameObject;
+    result.vehicleImagePath = frameObject;
+
+    await uploadObject(vehicleObject, vehicleBuffer, 'image/jpeg');
+    result.vehicleImagePath = vehicleObject;
+
+    await uploadObject(plateObject, plateBuffer, input.plateFallbackMimeType || 'image/jpeg');
+    result.plateImagePath = plateObject;
   } catch (error: any) {
     errors.push(error?.message || 'Failed to save capture images');
+    // Avoid partial DB references when uploads fail.
+    result.snapshotPath = null;
+    result.vehicleImagePath = null;
+    result.plateImagePath = null;
   } finally {
     await Promise.all(tempPaths.map((p) => rm(p, { force: true }).catch(() => {})));
   }

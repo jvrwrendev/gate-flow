@@ -14,6 +14,8 @@
 **/.env
 **/.env.*
 !**/.env.example
+# Allow web client public build env (Vite bakes public keys at build time). Never unignore api/.env.
+!client/web-client/.env
 **/tmp
 **/.tmp
 **/coverage

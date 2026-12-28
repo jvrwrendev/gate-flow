@@ -7,7 +7,7 @@ import { recognizePlateFromImage } from '../inference/RoboflowWorkflowOcrService
 import { recognizePlatesWithPaddleOcr } from '../ocr/PaddleOcrService.ts';
 import { detectLicensePlatesWithYolo11 } from '../inference/Yolo11PlateDetectionService.ts';
 import { getCamera } from '../camera/CameraFrameService.ts';
-import { PassageTracker, scoreObservation, type PassageTrack, type TrackerObservation, type TrackAction } from './PassageTracker.ts';
+import { PassageTracker, normalizePlate, scoreObservation, type PassageTrack, type TrackerObservation, type TrackAction } from './PassageTracker.ts';
 import { ensureCaptureStorage, saveCaptureImages, type SavedCaptureImages } from './CaptureStorageService.ts';
 import { getCaptureCount, getCaptureEvent, insertOrUpdateCapture, listCaptureEvents, updateCapture, type CaptureWriteInput } from './DetectionRepository.ts';
 import { readImageDimensions } from './imageDimensions.ts';
@@ -635,6 +635,13 @@ function cacheSummary(trackId: string, summary: CaptureSummary) {
   captureSummaryByTrack.set(trackId, summary);
 }
 
+
+export function hasValidRecognizedPlate(obs: Pick<TrackerObservation, 'plateNumber' | 'ocrStatus'> | null | undefined): boolean {
+  const plate = normalizePlate(obs?.plateNumber);
+  if (!plate) return false;
+  // Require OCR to have actually recognized text; reject missing/failed/ambiguous results.
+  return obs?.ocrStatus === 'Text Recognized';
+}
 async function persistObservation(args: {
   track: PassageTrack;
   observation: TrackerObservation;
@@ -651,11 +658,14 @@ async function persistObservation(args: {
   frameWidth: number;
   frameHeight: number;
   vehicleError?: string;
-}): Promise<{ record: DetectionEventRecord; summary: CaptureSummary; isNew: boolean; updated: boolean; persistenceError?: string }> {
+}): Promise<{ record: DetectionEventRecord; summary: CaptureSummary; isNew: boolean; updated: boolean; persistenceError?: string } | null> {
   const {
     track, observation, existingRecord, plateExtraction, cameraId, cameraName, gateId, direction,
     provider, modelId, modelVersion, source, frameWidth, frameHeight, vehicleError,
   } = args;
+  // Backend validation: only capture/save when a plate was detected and OCR produced a valid recognized number.
+  if (!hasValidRecognizedPlate(observation)) return null;
+
   const isUpdate = Boolean(track.captureId && track.hasRecord);
   const eventId = track.captureId || `DET-${Date.now()}-${randomUUID().slice(0, 8)}`;
   const previous = isUpdate ? existingRecord || await getCaptureEvent(eventId) : existingRecord;
@@ -690,9 +700,12 @@ async function persistObservation(args: {
   const vehicleImagePath = saved.vehicleImagePath || previous?.vehicleImagePath || previous?.snapshotPath || snapshotPath;
   const plateImagePath = saved.plateImagePath || previous?.plateImagePath || null;
   const vehicleColor = saved.vehicleColor || previous?.vehicleColor || null;
-  const captureStatus = saved.errors.length > 0
-    ? (snapshotPath ? 'partial' : 'failed')
-    : (snapshotPath ? 'captured' : 'failed');
+
+  // Only persist validated detections with both required images.
+  if (!vehicleImagePath || !plateImagePath) {
+    throw new Error(saved.errors[0] || 'Vehicle/plate images were not captured; detection was not saved.');
+  }
+  const captureStatus = saved.errors.length > 0 ? 'partial' : 'captured';
   const plateForRecord = plateForObservation(observation, plateExtraction);
   const writeInput: CaptureWriteInput = {
     id: eventId,
@@ -895,9 +908,10 @@ export async function detectFromImage(input: {
 
     // The tracker may have created a track whose first persistence attempt failed.
     const needsCreate = !track.hasRecord || !track.captureId;
-    const shouldPersist = needsCreate || decisionItem.action === 'updated';
+    const observationToPersist = track.best || observation;
+    const canPersistValidPlate = hasValidRecognizedPlate(observationToPersist);
+    const shouldPersist = canPersistValidPlate && (needsCreate || decisionItem.action === 'updated');
     if (shouldPersist) {
-      const observationToPersist = track.best || observation;
       try {
         const persisted = await persistObservation({
           track,
@@ -916,12 +930,16 @@ export async function detectFromImage(input: {
           frameHeight,
           vehicleError,
         });
-        captures.push(persisted.summary);
-        recordsForResponse.push(persisted.record);
-        if (persisted.isNew) newCaptureCount += 1;
-        if (!primaryEvent) primaryEvent = persisted.record;
-        if (!primaryCapture) primaryCapture = persisted.summary;
-        if (!primaryTrackId) primaryTrackId = track.trackId;
+        if (persisted) {
+          captures.push(persisted.summary);
+          recordsForResponse.push(persisted.record);
+          if (persisted.isNew) newCaptureCount += 1;
+          if (!primaryEvent) primaryEvent = persisted.record;
+          if (!primaryCapture) primaryCapture = persisted.summary;
+          if (!primaryTrackId) primaryTrackId = track.trackId;
+          continue;
+        }
+        // Fell through (invalid plate) - do not persist.
       } catch (error: any) {
         persistenceError = error?.message || 'Unable to persist capture record';
         console.warn('[detections] persistence failed', persistenceError);
@@ -943,7 +961,31 @@ export async function detectFromImage(input: {
         });
         if (!primaryEvent) primaryEvent = event;
         if (!primaryTrackId) primaryTrackId = track.trackId;
+        continue;
       }
+    }
+
+    // No valid recognized plate (or not persistable): never save/upload to Supabase.
+    // If a previous record exists (rare/legacy), keep returning it without new writes.
+    if (!track.captureId || !track.hasRecord) {
+      const event = ephemeralEvent({
+        id: undefined,
+        trackId: track.trackId,
+        observation,
+        plateExtraction: plateExtractionWithDims,
+        timestamp,
+        cameraId: input.cameraId,
+        cameraName,
+        gateId,
+        direction,
+        provider: vehicleResult?.provider || env.aiProvider,
+        modelId: vehicleResult?.modelId || env.roboflowModelId,
+        modelVersion: vehicleResult?.modelVersion || env.roboflowModelVersion,
+        source,
+        vehicleError,
+      });
+      if (!primaryEvent) primaryEvent = event;
+      if (!primaryTrackId) primaryTrackId = track.trackId;
       continue;
     }
 

@@ -448,20 +448,23 @@ export function LiveMonitor() {
       setOcrStatusByCamera(p => ({ ...p, [cameraId]: ocrStatus }))
       const saved = res.capture?.persisted ? res.capture : res.captures?.find(c => c.persisted)
       const plateText = saved?.plateNumber || res.plate?.plateNumber || res.event?.plate?.plateNumber
+      const ocrStatusText = res.plate?.status || res.event?.plate?.status || res.event?.ocrStatus || 'No Plate Found'
       if (saved) {
         const failedImages = saved.captureStatus === 'failed'
         toast(
           saved.isNew ? (failedImages ? 'Capture saved without images' : 'Vehicle capture saved') : 'Detection completed',
           failedImages ? 'info' : (saved.isNew ? 'success' : 'info'),
-          `${plateText ? `Plate ${plateText}` : (saved.ocrStatus || 'Plate unreadable')} · ${saved.cameraName || cam?.name || cameraId} · ${failedImages ? 'Metadata saved to history; image files unavailable.' : 'Image saved to history.'}`,
+          `${plateText ? `Plate ${plateText}` : (saved.ocrStatus || 'Plate unreadable')} · ${saved.cameraName || cam?.name || cameraId} · ${failedImages ? 'Metadata saved; image upload unavailable.' : 'Validated plate capture saved to Supabase.'}`,
         )
       } else if (res.persistenceError) {
         toast('Capture could not be saved', 'error', res.persistenceError)
       } else {
         toast(
-          'No vehicle or plate captured',
+          'No capture saved',
           'info',
-          res.event?.reason || 'The model returned no detections above the confidence threshold.',
+          plateText && ocrStatusText !== 'Text Recognized'
+            ? `Plate was not valid (${ocrStatusText}). Capture was not saved.`
+            : (res.event?.reason || 'A capture is saved only when a license plate is detected and OCR recognizes a valid plate number.'),
         )
       }
       await refresh()
@@ -603,12 +606,12 @@ export function LiveMonitor() {
         }
       />
 
-      <div className="grid gap-4 xl:grid-cols-5">
-        <div className="rounded-lg border border-slate-200 bg-white p-4"><p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-500">Current Date</p><p className="mt-1 text-sm font-semibold text-slate-900">{now.toLocaleDateString('en-PH', { timeZone: 'Asia/Manila', weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })}</p></div>
-        <div className="rounded-lg border border-slate-200 bg-white p-4"><p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-500">Current Time</p><p className="mt-1 font-mono text-sm font-semibold text-slate-900">{formatTime(now.toISOString())}</p></div>
-        <div className="rounded-lg border border-slate-200 bg-white p-4"><p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-500">Assigned Gate</p><p className="mt-1 text-sm font-semibold text-slate-900">{activeGate?.name || 'Unassigned'}</p><p className="mt-0.5 text-xs text-slate-500">{activeCamera?.name || 'No active camera'}</p></div>
-        <div className="rounded-lg border border-slate-200 bg-white p-4"><p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-500">AI Model Status</p><p className={cn('mt-1 text-sm font-semibold', aiConnected ? 'text-emerald-700' : 'text-amber-700')}>{aiConnected ? 'Connected' : 'Not connected'}</p><p className="mt-0.5 truncate text-xs text-slate-500">{health?.ai?.detail || 'Backend not reachable'}</p></div>
-        <div className="rounded-lg border border-slate-200 bg-white p-4"><p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-500">Saved Captures</p><p className="mt-1 text-sm font-semibold text-slate-900">{sessionDetectionCount}</p><p className="mt-0.5 text-xs text-slate-500">Persisted in SQLite</p></div>
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
+        <div className="min-w-0 rounded-lg border border-slate-200 bg-white p-4"><p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-500">Current Date</p><p className="mt-1 text-sm font-semibold text-slate-900 break-words">{now.toLocaleDateString('en-PH', { timeZone: 'Asia/Manila', weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })}</p></div>
+        <div className="min-w-0 rounded-lg border border-slate-200 bg-white p-4"><p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-500">Current Time</p><p className="mt-1 font-mono text-sm font-semibold text-slate-900">{formatTime(now.toISOString())}</p></div>
+        <div className="min-w-0 rounded-lg border border-slate-200 bg-white p-4"><p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-500">Assigned Gate</p><p className="mt-1 truncate text-sm font-semibold text-slate-900">{activeGate?.name || 'Unassigned'}</p><p className="mt-0.5 truncate text-xs text-slate-500">{activeCamera?.name || 'No active camera'}</p></div>
+        <div className="min-w-0 rounded-lg border border-slate-200 bg-white p-4"><p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-500">AI Model Status</p><p className={cn('mt-1 text-sm font-semibold', aiConnected ? 'text-emerald-700' : 'text-amber-700')}>{aiConnected ? 'Connected' : 'Not connected'}</p><p className="mt-0.5 truncate text-xs text-slate-500" title={health?.ai?.detail || 'Backend not reachable'}>{health?.ai?.detail || 'Backend not reachable'}</p></div>
+        <div className="min-w-0 rounded-lg border border-slate-200 bg-white p-4"><p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-500">Saved Captures</p><p className="mt-1 text-sm font-semibold text-slate-900">{sessionDetectionCount}</p><p className="mt-0.5 truncate text-xs text-slate-500">Stored in Supabase</p></div>
       </div>
 
       {uploadPreview && (
@@ -862,22 +865,27 @@ export function LiveMonitor() {
       <div className="grid gap-4 xl:grid-cols-[1.1fr_0.9fr]">
         <Card>
           <CardHeader className="border-b border-slate-100 pb-4">
-            <CardTitle className="text-base">Recent Detection History</CardTitle>
-            <p className="text-xs text-slate-500">Saved captures from SQLite. Click a record to view full details and images.</p>
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <CardTitle className="text-base">Recent Detection History</CardTitle>
+                <p className="mt-1 text-xs text-slate-500">Validated captures stored in Supabase. Only vehicles with a successfully recognized license plate are saved.</p>
+              </div>
+              <Badge variant="secondary" className="shrink-0">{combinedHistory.length} shown</Badge>
+            </div>
           </CardHeader>
           <CardContent className="p-0">
             <div className="overflow-x-auto">
               <table className="min-w-full text-sm" data-detection-history>
                 <thead className="bg-slate-50 text-left text-[11px] font-semibold uppercase tracking-wide text-slate-500">
                   <tr>
-                    <th className="px-4 py-3">Timestamp</th>
-                    <th className="px-4 py-3">Camera</th>
-                    <th className="px-4 py-3">Vehicle</th>
-                    <th className="px-4 py-3">Plate</th>
-                    <th className="px-4 py-3">OCR Status</th>
-                    <th className="px-4 py-3">Confidence</th>
-                    <th className="px-4 py-3">Vehicle Image</th>
-                    <th className="px-4 py-3">Plate Image</th>
+                    <th className="px-4 py-3 whitespace-nowrap">Timestamp</th>
+                    <th className="px-4 py-3 whitespace-nowrap">Camera</th>
+                    <th className="px-4 py-3 whitespace-nowrap">Vehicle</th>
+                    <th className="px-4 py-3 whitespace-nowrap">Plate</th>
+                    <th className="px-4 py-3 whitespace-nowrap">OCR Status</th>
+                    <th className="px-4 py-3 whitespace-nowrap">Confidence</th>
+                    <th className="px-4 py-3 whitespace-nowrap">Vehicle Image</th>
+                    <th className="px-4 py-3 whitespace-nowrap">Plate Image</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -898,33 +906,35 @@ export function LiveMonitor() {
                         onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); setSelectedHistory(log) } }}
                         className="cursor-pointer transition-colors hover:bg-blue-50/50 focus-visible:bg-blue-50/60 focus-visible:outline-none"
                       >
-                        <td className="whitespace-nowrap px-4 py-3 text-slate-600">{fmt(log.timestamp)}</td>
-                        <td className="px-4 py-3">
-                          <div className="font-medium text-slate-900">{cameraLabel}</div>
-                          <div className="text-xs text-slate-500">{log.cameraId} · {log.direction || roleLabel(role)}</div>
+                        <td className="whitespace-nowrap px-4 py-3 align-middle text-slate-600">{fmt(log.timestamp)}</td>
+                        <td className="px-4 py-3 align-middle">
+                          <div className="max-w-[180px]">
+                            <div className="truncate font-medium text-slate-900" title={cameraLabel}>{cameraLabel}</div>
+                            <div className="truncate text-xs text-slate-500">{log.cameraId} · {log.direction || roleLabel(role)}</div>
+                          </div>
                         </td>
-                        <td className="px-4 py-3 text-slate-700">{log.vehicleType || log.primaryClass || '—'}</td>
-                        <td className="px-4 py-3 font-mono font-semibold text-slate-900">{plateNumber || '—'}</td>
-                        <td className="px-4 py-3"><Badge variant={ocrStatus === 'Text Recognized' || ocrStatus === 'Plate Recognized' ? 'success' : ocrStatus === 'Recognition Failed' ? 'destructive' : 'secondary'}>{ocrStatus}</Badge></td>
-                        <td className="whitespace-nowrap px-4 py-3">
+                        <td className="px-4 py-3 align-middle text-slate-700">{log.vehicleType || log.primaryClass || '—'}</td>
+                        <td className="px-4 py-3 align-middle"><span className="inline-block rounded bg-slate-100 px-2 py-1 font-mono text-xs font-semibold tracking-wide text-slate-900">{plateNumber || '—'}</span></td>
+                        <td className="px-4 py-3 align-middle"><Badge variant={ocrStatus === 'Text Recognized' || ocrStatus === 'Plate Recognized' ? 'success' : ocrStatus === 'Recognition Failed' ? 'destructive' : 'secondary'}>{ocrStatus}</Badge></td>
+                        <td className="whitespace-nowrap px-4 py-3 align-middle">
                           <p className="font-mono text-slate-800">{log.confidence != null ? `${Math.round(log.confidence * 100)}%` : '—'}</p>
                           <p className="text-[10px] text-slate-500">OCR {ocrConfidence != null ? `${Math.round(Number(ocrConfidence) * 100)}%` : '—'}</p>
                         </td>
-                        <td className="px-4 py-3">
+                        <td className="px-4 py-3 align-middle">
                           <CaptureImage
                             src={log.vehicleImageUrl || log.frameImageUrl}
                             alt={`Captured vehicle from ${cameraLabel}`}
-                            className="h-12 w-20 rounded border border-slate-200 bg-slate-950 object-cover"
-                            placeholderClassName="h-12 w-20"
+                            className="h-14 w-24 rounded-md border border-slate-200 bg-slate-950 object-cover"
+                            placeholderClassName="h-14 w-24 rounded-md"
                             fallbackText="No image"
                           />
                         </td>
-                        <td className="px-4 py-3">
+                        <td className="px-4 py-3 align-middle">
                           <CaptureImage
                             src={log.plateImageUrl || log.plate?.croppedImage}
                             alt={plateNumber ? `Captured plate ${plateNumber}` : 'Captured plate'}
-                            className="h-12 w-20 rounded border border-slate-200 bg-slate-950 object-contain"
-                            placeholderClassName="h-12 w-20"
+                            className="h-14 w-24 rounded-md border border-slate-200 bg-white object-contain p-1"
+                            placeholderClassName="h-14 w-24 rounded-md"
                             fallbackText="No plate"
                           />
                         </td>
@@ -944,7 +954,7 @@ export function LiveMonitor() {
             {activeDetection
               ? <DetectionDetails event={activeDetection} />
               : <p className="rounded-lg border border-dashed border-slate-200 bg-slate-50 px-4 py-8 text-center text-sm text-slate-500">No live detection yet for {activeCamera?.name || 'this camera'}. Run a detection or upload an image; saved captures remain available in history.</p>}
-            <p className="text-[11px] leading-5 text-slate-500">Each vehicle passage is captured once and saved automatically to SQLite with its vehicle and plate images. Click a history row above to inspect any saved capture. Gate opening still requires authorization and safety sensor checks.</p>
+            <p className="text-[11px] leading-5 text-slate-500">A capture is saved only when a license plate is detected and OCR returns a valid plate number. Vehicle and plate images are uploaded to Supabase Storage and the record is stored in Supabase. Duplicate passages are not re-saved while the same vehicle remains in frame. Gate opening still requires authorization and safety sensor checks.</p>
           </CardContent>
         </Card>
       </div>
