@@ -278,6 +278,62 @@ export async function getCaptureCount(cameraId?: string): Promise<number> {
   return Number(result.count || 0);
 }
 
+export type CaptureDeleteTarget = {
+  id: string;
+  snapshotPath: string | null;
+  vehicleImagePath: string | null;
+  plateImagePath: string | null;
+};
+
+export async function listCaptureDeleteTargets(ids: string[]): Promise<CaptureDeleteTarget[]> {
+  const unique = Array.from(new Set(ids.filter((id) => typeof id === 'string' && id.trim().length > 0)));
+  if (unique.length === 0) return [];
+  const rows = unwrap(
+    await table('detection_events')
+      .select('id, snapshot_path, vehicle_image_path, plate_image_path')
+      .in('id', unique),
+    'Failed to load detection records for deletion',
+  ) as Array<{ id: string; snapshot_path: string | null; vehicle_image_path: string | null; plate_image_path: string | null }>;
+  return rows.map((row) => ({
+    id: row.id,
+    snapshotPath: row.snapshot_path ?? null,
+    vehicleImagePath: row.vehicle_image_path ?? null,
+    plateImagePath: row.plate_image_path ?? null,
+  }));
+}
+
+export async function deleteCaptureEvents(ids: string[]): Promise<string[]> {
+  const unique = Array.from(new Set(ids.filter((id) => typeof id === 'string' && id.trim().length > 0)));
+  if (unique.length === 0) return [];
+  const rows = unwrap(
+    await table('detection_events').delete().in('id', unique).select('id'),
+    'Failed to delete detection events',
+  ) as Array<{ id: string }>;
+  return rows.map((r) => r.id);
+}
+
+export async function listAllCaptureDeleteTargets(): Promise<CaptureDeleteTarget[]> {
+  const rows = unwrap(
+    await table('detection_events').select('id, snapshot_path, vehicle_image_path, plate_image_path'),
+    'Failed to load detection records for deletion',
+  ) as Array<{ id: string; snapshot_path: string | null; vehicle_image_path: string | null; plate_image_path: string | null }>;
+  return rows.map((row) => ({
+    id: row.id,
+    snapshotPath: row.snapshot_path ?? null,
+    vehicleImagePath: row.vehicle_image_path ?? null,
+    plateImagePath: row.plate_image_path ?? null,
+  }));
+}
+
+export async function deleteAllCaptureEvents(): Promise<number> {
+  // Supabase/PostgREST requires a filter for delete; use a broad id-not-null condition via neq empty string.
+  const rows = unwrap(
+    await table('detection_events').delete().neq('id', '').select('id'),
+    'Failed to delete detection events',
+  ) as Array<{ id: string }>;
+  return rows.length;
+}
+
 export async function insertOrUpdateCapture(input: CaptureWriteInput): Promise<{ created: boolean; record: DetectionEventRecord }> {
   const inserted = await table('detection_events').insert(rowFor(input)).select('id').maybeSingle();
   if (inserted.error && /duplicate key|unique constraint/i.test(inserted.error.message) && input.trackId) {

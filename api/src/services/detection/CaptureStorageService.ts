@@ -204,3 +204,14 @@ export async function readCaptureImage(objectPath: string | null | undefined): P
   const arrayBuffer = await data.arrayBuffer();
   return { buffer: Buffer.from(arrayBuffer), mimeType: mimeForPath(objectPath) || data.type || 'image/jpeg' };
 }
+
+export async function deleteCaptureImages(paths: Array<string | null | undefined>): Promise<{ deleted: string[]; errors: string[] }> {
+  const bucket = env.supabaseCaptureBucket;
+  const unique = Array.from(new Set(paths.filter((p): p is string => typeof p === 'string' && p.trim().length > 0)));
+  if (unique.length === 0) return { deleted: [], errors: [] };
+  const { data, error } = await getSupabaseAdmin().storage.from(bucket).remove(unique);
+  if (error) return { deleted: [], errors: [error.message] };
+  const deleted = Array.isArray(data) ? data.map((d: any) => d?.name).filter((n: any) => typeof n === 'string') : [];
+  // Supabase remove() may not return names in all cases; treat requested paths as deleted when no error.
+  return { deleted: deleted.length ? deleted : unique, errors: [] };
+}

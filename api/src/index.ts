@@ -5,7 +5,8 @@ import { seedIfEmpty, getSetting, setSetting, listModels, listGates } from './se
 import { sendJson, sendBuffer, readJsonBody, getAuthToken } from './utils/http.ts';
 import { getInferenceProvider } from './services/inference/index.ts';
 import { clearSessionDetections, detectFromImage, getDetectionEvent, getSessionDetectionCount, inferCameraDirection, listDetectionEvents } from './services/detection/VehicleDetectionService.ts';
-import { ensureCaptureStorage, readCaptureImage } from './services/detection/CaptureStorageService.ts';
+import { ensureCaptureStorage, readCaptureImage, deleteCaptureImages } from './services/detection/CaptureStorageService.ts';
+import { deleteAllCaptureEvents, deleteCaptureEvents, listAllCaptureDeleteTargets, listCaptureDeleteTargets } from './services/detection/DetectionRepository.ts';
 import { listCameras, getCamera, updateCamera, captureCameraFrame, getCameraRuntimeStatus } from './services/camera/CameraFrameService.ts';
 import { evaluateGateAction, applyGateAction, setGateSafety, listGateEvents } from './services/gate/GateDecisionService.ts';
 import { startCameraPolling } from './services/camera/CameraPollingService.ts';
