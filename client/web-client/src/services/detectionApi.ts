@@ -133,6 +133,7 @@ export const detectionApi = {
     return api.get<{ detections: DetectionEvent[]; totalDetections?: number }>(`/api/detections${qs ? `?${qs}` : ''}`);
   },
   detection: (id: string) => api.get<DetectionEvent>(`/api/detections/${encodeURIComponent(id)}`),
+  imageUrl: (id: string, kind: 'frame' | 'vehicle' | 'plate' = 'frame') => `${api.baseUrl}/api/detections/${encodeURIComponent(id)}/image/${kind}`,
   imageBlob: (path: string) => api.getBlob(path),
   analyze: (body: {
     cameraId: string;
@@ -147,6 +148,8 @@ export const detectionApi = {
     imageHeight?: number;
   }) => api.post<AnalyzeDetectionResponse>('/api/detections/analyze', body),
   clearSession: () => api.post<{ success: boolean; totalDetections: number; runtimeCleared?: boolean }>('/api/detections/clear'),
+  deleteDetections: (ids: string[]) => api.post<{ success: boolean; deletedIds: string[]; deletedCount: number; storageErrors?: string[]; totalDetections: number }>('/api/detections/delete', { ids }),
+  deleteAllDetections: () => api.post<{ success: boolean; deletedCount: number; storageErrors?: string[]; totalDetections: number }>('/api/detections/delete-all', {}),
   gates: () => api.get<{ gates: any[] }>('/api/gates'),
   gateDetails: (gateId: string) => api.get<{ gate: any; events: any[] }>(`/api/gates/${encodeURIComponent(gateId)}`),
   gateAction: (gateId: string, body: { action: 'OPEN' | 'CLOSE'; source?: string; actor?: string; vehicleAuthorized?: boolean; authorizationReason?: string; detectionEventId?: string }) =>

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Download, Search, RefreshCw } from 'lucide-react'
+import { Download, Search, RefreshCw, Trash2 } from 'lucide-react'
 import { useApp } from '@/context/AppContext'
 import { useToast } from '@/components/ui/Toast'
 import { Badge } from '@/components/ui/Badge'
@@ -10,6 +10,8 @@ import { DataTable } from '@/components/shared/DataTable'
 import { Input, Select } from '@/components/ui/Field'
 import { PageHeader } from '@/components/shared/PageHeader'
 import { CaptureImage } from '@/components/shared/CaptureImage'
+import { Checkbox } from '@/components/ui/Checkbox'
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
 import { downloadCSV } from '@/lib/utils'
 import { detectionApi, type DetectionEvent } from '@/services/detectionApi'
 
@@ -19,75 +21,171 @@ export function RecognitionLogs() {
   const [items, setItems] = useState<DetectionEvent[]>([])
   const [loading, setLoading] = useState(true)
   const [search, setSearch] = useState(''); const [type, setType] = useState(''); const [decision, setDecision] = useState(''); const [gate, setGate] = useState(''); const [from, setFrom] = useState(''); const [to, setTo] = useState('')
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
+  const [confirmAllOpen, setConfirmAllOpen] = useState(false)
+  const [confirmSelectedOpen, setConfirmSelectedOpen] = useState(false)
+  const [deleting, setDeleting] = useState(false)
 
   const load = async () => {
     setLoading(true)
     try {
       const res = await detectionApi.detections({ limit: 500 })
-      setItems(res.detections || [])
+      const list = res.detections || []
+      setItems(list)
+      setSelectedIds((prev) => {
+        const existing = new Set(list.map((d) => d.id))
+        return new Set(Array.from(prev).filter((id) => existing.has(id)))
+      })
     } catch (e: any) {
-      toast('Failed to load detections', 'error', e?.message || 'Backend not reachable')
+      toast('Could not load detection logs', 'error', e?.message || 'API error')
       setItems([])
     } finally { setLoading(false) }
   }
+
   useEffect(() => { void load() }, [])
 
-  const classOptions = useMemo(() => Array.from(new Set(items.map(i => i.vehicleType || i.primaryClass).filter(Boolean) as string[])).sort(), [items])
-
-  const filtered = useMemo(() => items.filter(l => {
-    const ts = new Date(l.timestamp)
-    const hay = `${l.vehicleType || l.primaryClass || ''} ${l.cameraId} ${l.cameraName || ''} ${l.plateNumber || l.plate?.plateNumber || ''} ${l.ocrStatus || l.plate?.status || ''} ${l.gateId} ${l.decision} ${l.reason}`.toLowerCase()
-    return (!search || hay.includes(search.toLowerCase())) && (!type || (l.vehicleType || l.primaryClass || '') === type) && (!decision || l.decision === decision) && (!gate || l.gateId === gate) && (!from || ts >= new Date(from)) && (!to || ts <= new Date(to + 'T23:59:59'))
+  const filtered = useMemo(() => items.filter((d) => {
+    const q = search.toLowerCase()
+    const matches = !q || [d.plateNumber, d.id, d.cameraName, d.cameraId, d.vehicleType, d.vehicleColor].some(v => String(v || '').toLowerCase().includes(q))
+    const mt = !type || (d.vehicleType || '').toLowerCase() === type.toLowerCase()
+    const md = !decision || d.decision === decision
+    const mg = !gate || d.gateId === gate
+    const t = new Date(d.timestamp).getTime()
+    const mf = !from || t >= new Date(from).getTime()
+    const mto = !to || t <= new Date(`${to}T23:59:59`).getTime()
+    return matches && mt && md && mg && mf && mto
   }), [items, search, type, decision, gate, from, to])
 
-  const cameraName = (log: DetectionEvent) => log.cameraName || data.cameras.find(c => c.id === log.cameraId)?.name || log.cameraId
-  const gateName = (id?: string | null) => id ? (data.gates.find(g => g.id === id)?.name || id) : '—'
-  const exportCsv = () => {
-    downloadCSV('detection-captures.csv', filtered.map(l => ({
-      timestamp: l.timestamp,
-      camera_id: l.cameraId,
-      camera_name: cameraName(l),
-      direction: l.direction || '',
-      gate: gateName(l.gateId),
-      vehicle_type: l.vehicleType || l.primaryClass || '',
-      vehicle_color: l.vehicleColor || '',
-      vehicle_confidence_pct: l.confidence != null ? Math.round(l.confidence * 100) : '',
-      plate_number: l.plateNumber || l.plate?.plateNumber || '',
-      plate_detection_confidence_pct: (l.plateDetectionConfidence ?? l.plate?.detectionConfidence) != null ? Math.round(Number(l.plateDetectionConfidence ?? l.plate?.detectionConfidence) * 100) : '',
-      ocr_confidence_pct: (l.ocrConfidence ?? l.plate?.ocrConfidence) != null ? Math.round(Number(l.ocrConfidence ?? l.plate?.ocrConfidence) * 100) : '',
-      ocr_status: l.ocrStatus || l.plate?.status || '',
-      capture_status: l.captureStatus || '',
-      track_id: l.trackId || '',
-      vehicle_image: l.vehicleImageUrl || '',
-      plate_image: l.plateImageUrl || '',
-      model: `${l.modelId}/${l.modelVersion}`,
-      provider: l.provider,
-    })))
-    toast('CSV exported', 'success', `${filtered.length} records`)
+  const allFilteredSelected = filtered.length > 0 && filtered.every((d) => selectedIds.has(d.id))
+  const someFilteredSelected = filtered.some((d) => selectedIds.has(d.id))
+
+  const toggleOne = (id: string, checked: boolean) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev)
+      if (checked) next.add(id); else next.delete(id)
+      return next
+    })
   }
 
-  return <div className="space-y-5">
-    <PageHeader title="Recognition Logs" description="Persisted vehicle and plate captures saved automatically in Supabase, including vehicle and plate images." actions={<div className="flex gap-2"><Button variant="outline" onClick={load}><RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />Refresh</Button><Button variant="outline" onClick={exportCsv}><Download className="h-4 w-4" />Export CSV</Button></div>} />
-    <Card><CardContent className="space-y-4">
-      <div className="grid gap-3 md:grid-cols-3 lg:grid-cols-6">
-        <div className="relative"><Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" /><Input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search plate/camera/class..." className="pl-9" /></div>
-        <Select value={type} onChange={e=>setType(e.target.value)} options={[{value:'',label:'All detected classes'},...classOptions.map(v=>({value:v,label:v}))]} />
-        <Select value={decision} onChange={e=>setDecision(e.target.value)} options={[{value:'',label:'All decisions'},{value:'DETECTED',label:'Detected'},{value:'NO_VEHICLE',label:'No vehicle'}]} />
-        <Select value={gate} onChange={e=>setGate(e.target.value)} options={[{value:'',label:'All gates'},...data.gates.map(g=>({value:g.id,label:g.name}))]} />
-        <Input type="date" value={from} onChange={e=>setFrom(e.target.value)} />
-        <Input type="date" value={to} onChange={e=>setTo(e.target.value)} />
-      </div>
-      <DataTable data={filtered} loading={loading} pageSize={10} onRowClick={r=>navigate(`/ai/logs/${r.id}`)} emptyTitle="No saved captures yet" emptyDescription="Use Live Monitoring or upload an image to create the first persisted vehicle capture." columns={[
-        { key:'timestamp', header:'Timestamp', render:l=>new Date(l.timestamp).toLocaleString('en-PH',{timeZone:'Asia/Manila',month:'short',day:'numeric',hour:'numeric',minute:'2-digit',second:'2-digit'}), value:l=>l.timestamp },
-        { key:'camera', header:'Camera', render:l=><div><p className="font-medium text-slate-900">{cameraName(l)}</p><p className="text-xs text-slate-500">{l.cameraId} · {l.direction || 'ENTRY'}</p></div>, value:l=>cameraName(l) },
-        { key:'vehicle', header:'Vehicle', render:l=><span className="font-medium">{l.vehicleType || l.primaryClass || '—'}</span>, value:l=>l.vehicleType || l.primaryClass || '' },
-        { key:'plate', header:'Plate Number', render:l=><span className="font-mono font-semibold text-slate-900">{l.plateNumber || l.plate?.plateNumber || '—'}</span>, value:l=>l.plateNumber || l.plate?.plateNumber || '' },
-        { key:'ocr', header:'OCR Status', render:l=>{ const status = l.ocrStatus || l.plate?.status || 'No Plate Found'; return <Badge variant={status==='Text Recognized' ? 'success' : status==='Recognition Failed' ? 'destructive' : 'secondary'}>{status}</Badge> }, value:l=>l.ocrStatus || l.plate?.status || '' },
-        { key:'confidence', header:'Confidence', render:l=>{ const ocrConf = l.ocrConfidence ?? l.plate?.ocrConfidence ?? l.plate?.confidence; return <div><p className="font-mono text-slate-800">{l.confidence != null ? `${Math.round(l.confidence * 100)}%` : '—'}</p><p className="text-[10px] text-slate-500">OCR {ocrConf != null ? `${Math.round(Number(ocrConf) * 100)}%` : '—'}</p></div> }, value:l=>l.confidence ?? -1 },
-        { key:'vehicleImage', header:'Vehicle Image', sortable:false, render:l=><CaptureImage src={l.vehicleImageUrl || l.frameImageUrl} alt="Captured vehicle" className="h-14 w-24 rounded border border-slate-200 bg-slate-950 object-cover" placeholderClassName="h-14 w-24" fallbackText="No image" /> },
-        { key:'plateImage', header:'Plate Image', sortable:false, render:l=><CaptureImage src={l.plateImageUrl || l.plate?.croppedImage} alt="Captured plate" className="h-14 w-24 rounded border border-slate-200 bg-slate-950 object-contain" placeholderClassName="h-14 w-24" fallbackText="No plate" /> },
-      ]} />
-      {!loading && items.length === 0 && <p className="text-xs text-slate-500">No saved detection history yet. Use Live Monitor to upload an image or start camera detection.</p>}
-    </CardContent></Card>
-  </div>
+  const toggleAllFiltered = (checked: boolean) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev)
+      for (const d of filtered) {
+        if (checked) next.add(d.id); else next.delete(d.id)
+      }
+      return next
+    })
+  }
+
+  const deleteSelected = async () => {
+    const ids = Array.from(selectedIds)
+    if (ids.length === 0) return
+    setDeleting(true)
+    try {
+      const res = await detectionApi.deleteDetections(ids)
+      toast('Logs deleted', 'success', `${res.deletedCount} log${res.deletedCount === 1 ? '' : 's'} removed.`)
+      if (res.storageErrors && res.storageErrors.length > 0) {
+        toast('Some images could not be removed', 'info', res.storageErrors[0])
+      }
+      setSelectedIds(new Set())
+      await load()
+    } catch (e: any) {
+      toast('Delete failed', 'error', e?.message || 'API error')
+    } finally {
+      setDeleting(false)
+      setConfirmSelectedOpen(false)
+    }
+  }
+
+  const deleteAll = async () => {
+    setDeleting(true)
+    try {
+      const res = await detectionApi.deleteAllDetections()
+      toast('All logs deleted', 'success', `${res.deletedCount} log${res.deletedCount === 1 ? '' : 's'} removed.`)
+      if (res.storageErrors && res.storageErrors.length > 0) {
+        toast('Some images could not be removed', 'info', res.storageErrors[0])
+      }
+      setSelectedIds(new Set())
+      await load()
+    } catch (e: any) {
+      toast('Delete failed', 'error', e?.message || 'API error')
+    } finally {
+      setDeleting(false)
+      setConfirmAllOpen(false)
+    }
+  }
+
+  return (
+    <div className="space-y-6 animate-fade-in">
+      <PageHeader title="Recognition Logs" description="Review OCR capture history from live camera frames, including plate text, confidence, and detection evidence."
+        actions={<div className="flex items-center gap-2 flex-wrap">
+          <Button variant="outline" onClick={() => void load()} disabled={loading || deleting}><RefreshCw className={`mr-2 h-4 w-4 ${loading ? 'animate-spin' : ''}`} />Refresh</Button>
+          <Button variant="outline" disabled={deleting || selectedIds.size === 0} onClick={() => setConfirmSelectedOpen(true)}><Trash2 className="mr-2 h-4 w-4" />Delete selected ({selectedIds.size})</Button>
+          <Button variant="destructive" disabled={deleting || items.length === 0} onClick={() => setConfirmAllOpen(true)}><Trash2 className="mr-2 h-4 w-4" />Delete all</Button>
+          <Button variant="outline" onClick={() => downloadCSV('recognition-logs.csv', filtered.map(d => ({ timestamp: d.timestamp, plate: d.plateNumber || '', camera: d.cameraName || d.cameraId, vehicle: d.vehicleType || '', color: d.vehicleColor || '', decision: d.decision, confidence: d.confidence ?? '', ocrConfidence: d.ocrConfidence ?? '' })))}><Download className="mr-2 h-4 w-4" />Export CSV</Button>
+        </div>} />
+
+      <Card><CardContent className="p-4">
+        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-6">
+          <div className="xl:col-span-2 relative"><Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" /><Input className="pl-9" placeholder="Search plate, event, camera..." value={search} onChange={e => setSearch(e.target.value)} /></div>
+          <Select value={type} onChange={e => setType(e.target.value)}><option value="">All vehicle types</option><option value="car">Car</option><option value="truck">Truck</option><option value="bus">Bus</option><option value="motorcycle">Motorcycle</option></Select>
+          <Select value={decision} onChange={e => setDecision(e.target.value)}><option value="">All decisions</option><option value="recognized">Recognized</option><option value="detected">Detected</option><option value="unreadable">Unreadable</option><option value="no_plate">No plate</option><option value="duplicate">Duplicate</option><option value="error">Error</option></Select>
+          <Select value={gate} onChange={e => setGate(e.target.value)}><option value="">All gates</option>{data.gates.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}</Select>
+          <div className="grid grid-cols-2 gap-2"><Input type="date" value={from} onChange={e => setFrom(e.target.value)} /><Input type="date" value={to} onChange={e => setTo(e.target.value)} /></div>
+        </div>
+        <div className="mt-3 flex items-center justify-between gap-3 text-xs text-slate-500">
+          <span>{filtered.length} result{filtered.length === 1 ? '' : 's'} shown</span>
+          <label className="inline-flex items-center gap-2 cursor-pointer select-none">
+            <Checkbox
+              checked={allFilteredSelected ? true : (someFilteredSelected ? 'indeterminate' : false)}
+              onCheckedChange={(v) => toggleAllFiltered(v === true)}
+              aria-label="Select all shown logs"
+            />
+            <span>Select all shown</span>
+          </label>
+        </div>
+      </CardContent></Card>
+
+      <DataTable
+        data={filtered}
+        loading={loading}
+        pageSize={8}
+        onRowClick={(item) => navigate(`/ai/logs/${item.id}`)}
+        columns={[
+          { key: 'select', header: '', className: 'w-10', render: (d) => (
+            <div onClick={(e) => e.stopPropagation()} onMouseDown={(e) => e.stopPropagation()}>
+              <Checkbox checked={selectedIds.has(d.id)} onCheckedChange={(v) => toggleOne(d.id, v === true)} aria-label={`Select log ${d.id}`} />
+            </div>
+          ) },
+          { key: 'plate', header: 'Plate Image', render: (d) => <CaptureImage src={d.plateImageUrl || detectionApi.imageUrl(d.id, 'plate')} alt={`Plate ${d.plateNumber || d.id}`} className="h-12 w-20 rounded border border-slate-200 object-cover bg-slate-100" fallbackText="No plate" /> },
+          { key: 'plateNumber', header: 'Plate Number', sortable: true, render: (d) => <span className="font-semibold text-slate-900">{d.plateNumber || 'UNREADABLE'}</span> },
+          { key: 'camera', header: 'Camera', render: (d) => <div><p className="font-medium text-slate-800">{d.cameraName || d.cameraId}</p><p className="text-xs text-slate-500">{d.direction || '—'}</p></div> },
+          { key: 'vehicleType', header: 'Vehicle Type', render: (d) => <span className="capitalize">{d.vehicleType || 'unknown'}</span> },
+          { key: 'vehicleColor', header: 'Color', render: (d) => d.vehicleColor || '—' },
+          { key: 'timestamp', header: 'Timestamp', sortable: true, render: (d) => new Date(d.timestamp).toLocaleString() },
+          { key: 'decision', header: 'Decision', render: (d) => <Badge variant={d.decision === 'recognized' ? 'success' : d.decision === 'detected' ? 'blue' : d.decision === 'duplicate' ? 'secondary' : d.decision === 'error' ? 'destructive' : 'warning'} className="capitalize">{d.decision.replace('_', ' ')}</Badge> },
+          { key: 'confidence', header: 'Confidence', sortable: true, render: (d) => d.confidence != null ? `${Math.round(d.confidence * 100)}%` : '—', value: (d) => d.confidence ?? -1 },
+        ]}
+      />
+
+      <ConfirmDialog
+        open={confirmSelectedOpen}
+        onOpenChange={setConfirmSelectedOpen}
+        title="Delete selected logs?"
+        description={`This will permanently delete ${selectedIds.size} selected recognition log${selectedIds.size === 1 ? '' : 's'} and their stored capture images. This cannot be undone.`}
+        confirmLabel={deleting ? 'Deleting...' : 'Delete selected'}
+        destructive
+        onConfirm={() => { if (!deleting) void deleteSelected() }}
+      />
+      <ConfirmDialog
+        open={confirmAllOpen}
+        onOpenChange={setConfirmAllOpen}
+        title="Delete all recognition logs?"
+        description={`This will permanently delete all ${items.length} recognition log${items.length === 1 ? '' : 's'} and their stored capture images. This cannot be undone.`}
+        confirmLabel={deleting ? 'Deleting...' : 'Delete all'}
+        destructive
+        onConfirm={() => { if (!deleting) void deleteAll() }}
+      />
+    </div>
+  )
 }

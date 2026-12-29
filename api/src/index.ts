@@ -248,6 +248,26 @@ async function handler(req: http.IncomingMessage, res: http.ServerResponse) {
       clearSessionDetections();
       return sendJson(res, 200, { success: true, cleared: true, runtimeCleared: true, totalDetections: await getSessionDetectionCount() });
     }
+    if (method === 'POST' && pathname === '/api/detections/delete') {
+      const body = await readJsonBody<{ ids?: unknown }>(req);
+      const ids = Array.isArray(body?.ids) ? body.ids.filter((id): id is string => typeof id === 'string' && id.trim().length > 0) : [];
+      if (ids.length === 0) return sendJson(res, 400, { error: 'ids is required' });
+      const targets = await listCaptureDeleteTargets(ids);
+      const deletedIds = await deleteCaptureEvents(targets.map((t) => t.id));
+      const paths = targets.flatMap((t) => [t.snapshotPath, t.vehicleImagePath, t.plateImagePath]);
+      const storage = await deleteCaptureImages(paths);
+      // Clear runtime tracker state so deleted IDs don't get reused by in-memory passage tracking.
+      clearSessionDetections();
+      return sendJson(res, 200, { success: true, deletedIds, deletedCount: deletedIds.length, storageDeleted: storage.deleted.length, storageErrors: storage.errors, totalDetections: await getSessionDetectionCount() });
+    }
+    if ((method === 'POST' || method === 'DELETE') && pathname === '/api/detections/delete-all') {
+      const targets = await listAllCaptureDeleteTargets();
+      const deletedCount = await deleteAllCaptureEvents();
+      const paths = targets.flatMap((t) => [t.snapshotPath, t.vehicleImagePath, t.plateImagePath]);
+      const storage = await deleteCaptureImages(paths);
+      clearSessionDetections();
+      return sendJson(res, 200, { success: true, deletedCount, storageDeleted: storage.deleted.length, storageErrors: storage.errors, totalDetections: await getSessionDetectionCount() });
+    }
     if (method === 'POST' && pathname === '/api/detections/analyze') {
       const body = await readJsonBody<any>(req, 12 * 1024 * 1024);
       const cameraId = String(body.cameraId || 'CAM-01');
