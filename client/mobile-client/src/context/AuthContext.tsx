@@ -1,14 +1,14 @@
 import React, { createContext, useContext, useState, useCallback } from 'react';
 import type { ReactNode } from 'react';
 import * as authService from '@/src/services/auth';
-import type { AuthSession, LoginPayload, RegisterPayload, User } from '@/src/types';
+import type { AuthSession, LoginPayload, RegisterPayload, RegisterResult, User } from '@/src/types';
 
 interface AuthContextValue {
   user: User | null;
   isLoading: boolean;
   isAuthenticated: boolean;
   login: (payload: LoginPayload) => Promise<void>;
-  register: (payload: RegisterPayload) => Promise<void>;
+  register: (payload: RegisterPayload) => Promise<RegisterResult>;
   logout: () => Promise<void>;
   updateUser: (updates: Partial<Pick<User, 'name' | 'phone' | 'unit' | 'notificationPrefs'>>) => Promise<void>;
 }
@@ -29,11 +29,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  const register = useCallback(async (payload: RegisterPayload) => {
+  const register = useCallback(async (payload: RegisterPayload): Promise<RegisterResult> => {
     setIsLoading(true);
     try {
-      const next = await authService.register(payload);
-      setSession(next);
+      return await authService.register(payload);
     } finally {
       setIsLoading(false);
     }

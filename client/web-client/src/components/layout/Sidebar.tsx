@@ -57,6 +57,7 @@ const groups: NavGroup[] = [
     label: 'System',
     items: [
       { name: 'User Management', path: '/system/admins', icon: 'UserCog', permission: 'users:view' },
+      { name: 'Registration Requests', path: '/system/registration-requests', icon: 'UserCheck', permission: 'users:manage' },
       { name: 'Roles & Permissions', path: '/system/roles', icon: 'ShieldCheck', permission: 'roles:manage' },
       { name: 'System Settings', path: '/system/settings', icon: 'Settings', permission: 'settings:view' },
       { name: 'Profile', path: '/profile', icon: 'UserCircle', permission: 'profile:view' },

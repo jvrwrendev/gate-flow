@@ -23,6 +23,7 @@ const titles: Record<string, string> = {
   '/security/incidents': 'Security Incidents',
   '/security/audit': 'Audit Logs',
   '/system/admins': 'User Management',
+  '/system/registration-requests': 'Registration Requests',
   '/system/roles': 'Roles & Permissions',
   '/system/settings': 'System Settings',
   '/profile': 'Profile',

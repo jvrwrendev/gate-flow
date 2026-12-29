@@ -16,12 +16,31 @@ export const loginSchema = z.object({
 
 export type LoginSchema = z.infer<typeof loginSchema>;
 
+const imageUriSchema = z
+  .string()
+  .refine(
+    (value) => {
+      const v = value.toLowerCase();
+      return /\.(jpg|jpeg|png)(\?.*)?$/.test(v) || /^data:image\/(jpeg|jpg|png);/.test(v) || v.startsWith('file:') || v.startsWith('content:') || v.startsWith('ph://');
+    },
+    { message: 'Only JPG, JPEG, and PNG images are supported.' }
+  );
 export const registerSchema = z
   .object({
     name: z.string().min(2, 'Name is required.'),
     email: z.string().email('Please enter a valid email address.'),
-    phone: z.string().min(7, 'Please enter a valid phone number.'),
-    unit: z.string().optional(),
+    phone: z
+      .string()
+      .transform((v) => v.replace(/\D/g, '').replace(/^63/, '').replace(/^0/, ''))
+      .refine((v) => /^9\d{9}$/.test(v), 'Enter a valid PH mobile number (10 digits starting with 9).'),
+    gender: z.enum(['Male', 'Female', 'Other', 'Prefer not to say'], {
+      error: 'Please select a gender.',
+    }),
+    idType: z.enum(['national_id', 'drivers_license'], {
+      error: 'Please select a valid ID type.',
+    }),
+    profileImageUri: imageUriSchema.min(1, 'Profile image is required.'),
+    idImageUri: imageUriSchema.min(1, 'Valid ID image is required.'),
     password: z.string().min(6, 'Password must be at least 6 characters.'),
     confirmPassword: z.string(),
   })
@@ -38,15 +57,6 @@ export const forgotPasswordSchema = z.object({
 
 export type ForgotPasswordSchema = z.infer<typeof forgotPasswordSchema>;
 
-const imageUriSchema = z
-  .string()
-  .refine(
-    (value) => {
-      const v = value.toLowerCase();
-      return /\.(jpg|jpeg|png)(\?.*)?$/.test(v) || /^data:image\/(jpeg|jpg|png);/.test(v) || v.startsWith('file:') || v.startsWith('content:') || v.startsWith('ph://');
-    },
-    { message: 'Only JPG, JPEG, and PNG images are supported.' }
-  );
 
 export const vehicleSchema = z.object({
   plateNumber: z.string().min(3, 'Plate number is required.'),

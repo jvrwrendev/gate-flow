@@ -101,12 +101,24 @@ export type LoginPayload = {
   password: string;
 };
 
+export type Gender = 'Male' | 'Female' | 'Other' | 'Prefer not to say';
+export type IdType = 'national_id' | 'drivers_license';
+
 export type RegisterPayload = {
   name: string;
   email: string;
   phone: string;
+  gender: Gender;
+  idType: IdType;
+  profileImageUri: string;
+  idImageUri: string;
   password: string;
-  unit?: string;
+};
+
+export type RegisterResult = {
+  status: 'pending_review' | 'signed_in';
+  email: string;
+  message: string;
 };
 
 export type CreateVehiclePayload = {

@@ -11,37 +11,6 @@ alter table public.profiles
   add constraint profiles_status_check
   check (status in ('Active', 'Inactive', 'Pending', 'Rejected'));
 
--- New self-registered auth users start as Pending Viewer profiles until reviewed.
-create or replace function public.handle_new_user_profile()
-returns trigger
-language plpgsql
-security definer
-set search_path = public
-as $$
-begin
-  insert into public.profiles (id, email, full_name, contact_number, gender, role, status)
-  values (
-    new.id,
-    new.email,
-    coalesce(new.raw_user_meta_data ->> 'full_name', ''),
-    coalesce(new.raw_user_meta_data ->> 'contact_number', ''),
-    nullif(coalesce(new.raw_user_meta_data ->> 'gender', ''), ''),
-    'Viewer',
-    case
-      when coalesce(new.raw_user_meta_data ->> 'self_registration', '') = 'true' then 'Pending'
-      else 'Active'
-    end
-  )
-  on conflict (id) do update
-    set email = excluded.email,
-        full_name = case when excluded.full_name = '' then public.profiles.full_name else excluded.full_name end,
-        contact_number = case when excluded.contact_number = '' then public.profiles.contact_number else excluded.contact_number end,
-        gender = coalesce(excluded.gender, public.profiles.gender),
-        updated_at = timezone('utc', now());
-  return new;
-end;
-$$;
-
 create table if not exists public.registration_requests (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null unique references auth.users (id) on delete cascade,
@@ -64,6 +33,61 @@ create index if not exists registration_requests_status_created_idx
   on public.registration_requests (status, created_at desc);
 
 alter table public.registration_requests enable row level security;
+
+-- New self-registered auth users start as Pending Viewer profiles until reviewed.
+-- If self-registration metadata is present, also create a pending registration_requests row.
+create or replace function public.handle_new_user_profile()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_self boolean := coalesce(new.raw_user_meta_data ->> 'self_registration', '') = 'true';
+  v_gender text := nullif(coalesce(new.raw_user_meta_data ->> 'gender', ''), '');
+  v_id_type text := nullif(coalesce(new.raw_user_meta_data ->> 'id_type', ''), '');
+begin
+  insert into public.profiles (id, email, full_name, contact_number, gender, role, status)
+  values (
+    new.id,
+    new.email,
+    coalesce(new.raw_user_meta_data ->> 'full_name', ''),
+    coalesce(new.raw_user_meta_data ->> 'contact_number', ''),
+    v_gender,
+    'Viewer',
+    case when v_self then 'Pending' else 'Active' end
+  )
+  on conflict (id) do update
+    set email = excluded.email,
+        full_name = case when excluded.full_name = '' then public.profiles.full_name else excluded.full_name end,
+        contact_number = case when excluded.contact_number = '' then public.profiles.contact_number else excluded.contact_number end,
+        gender = coalesce(excluded.gender, public.profiles.gender),
+        updated_at = timezone('utc', now());
+
+  if v_self and v_id_type in ('national_id', 'drivers_license') then
+    insert into public.registration_requests (
+      user_id, email, full_name, contact_number, gender, id_type, status
+    ) values (
+      new.id,
+      new.email,
+      coalesce(new.raw_user_meta_data ->> 'full_name', ''),
+      coalesce(new.raw_user_meta_data ->> 'contact_number', ''),
+      v_gender,
+      v_id_type,
+      'pending'
+    )
+    on conflict (user_id) do update
+      set email = excluded.email,
+          full_name = excluded.full_name,
+          contact_number = excluded.contact_number,
+          gender = excluded.gender,
+          id_type = excluded.id_type,
+          updated_at = timezone('utc', now());
+  end if;
+
+  return new;
+end;
+$$;
 
 drop policy if exists "registration_requests_select_own_or_admin" on public.registration_requests;
 create policy "registration_requests_select_own_or_admin"
@@ -211,6 +235,16 @@ create policy "registration_documents_update_own"
     and (storage.foldername(name))[1] = auth.uid()::text
   )
   with check (
+    bucket_id = 'registration-documents'
+    and (storage.foldername(name))[1] = auth.uid()::text
+  );
+
+drop policy if exists "registration_documents_delete_own" on storage.objects;
+create policy "registration_documents_delete_own"
+  on storage.objects
+  for delete
+  to authenticated
+  using (
     bucket_id = 'registration-documents'
     and (storage.foldername(name))[1] = auth.uid()::text
   );
