@@ -36,11 +36,12 @@ export const registerSchema = z
     gender: z.enum(['Male', 'Female', 'Other', 'Prefer not to say'], {
       error: 'Please select a gender.',
     }),
-    idType: z.enum(['national_id', 'drivers_license'], {
+    idType: z.enum(['national_id', 'drivers_license', 'other_valid_id'], {
       error: 'Please select a valid ID type.',
     }),
     profileImageUri: imageUriSchema.min(1, 'Profile image is required.'),
     idImageUri: imageUriSchema.min(1, 'Valid ID image is required.'),
+    idBackImageUri: imageUriSchema.min(1, 'Valid ID back image is required.'),
     password: z.string().min(6, 'Password must be at least 6 characters.'),
     confirmPassword: z.string(),
   })

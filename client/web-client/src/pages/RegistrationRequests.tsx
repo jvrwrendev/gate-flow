@@ -9,6 +9,7 @@ import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
 import { DataTable } from '@/components/shared/DataTable'
 import { Field, Input, Select, Textarea } from '@/components/ui/Field'
 import { PageHeader } from '@/components/shared/PageHeader'
+import { ImagePreviewDialog } from '@/components/shared/ImagePreviewDialog'
 import { fetchRegistrationRequests, formatIdType, reviewRegistrationRequest, type RegistrationRequest } from '@/services/registrationRequests'
 
 function formatDate(value?: string | null) {
@@ -36,6 +37,7 @@ export function RegistrationRequests() {
   const [rejectOpen, setRejectOpen] = useState(false)
   const [approveOpen, setApproveOpen] = useState(false)
   const [reason, setReason] = useState('')
+  const [preview, setPreview] = useState<{ url: string; title: string } | null>(null)
 
   const load = async () => {
     setLoading(true)
@@ -143,15 +145,26 @@ export function RegistrationRequests() {
                 </div>
 
                 <div className="grid gap-4 sm:grid-cols-2">
-                  <div className="space-y-2">
-                    <p className="text-xs font-medium text-slate-500">Profile image</p>
-                    {selected.profileImageUrl ? <a href={selected.profileImageUrl} target="_blank" rel="noreferrer"><img src={selected.profileImageUrl} alt="Profile" className="h-44 w-full rounded-lg border border-slate-200 object-cover bg-slate-100" /></a> : <div className="flex h-44 items-center justify-center rounded-lg border border-dashed border-slate-200 bg-slate-50 text-xs text-slate-400">No image</div>}
-                  </div>
-                  <div className="space-y-2">
-                    <p className="text-xs font-medium text-slate-500">Valid ID image</p>
-                    {selected.idImageUrl ? <a href={selected.idImageUrl} target="_blank" rel="noreferrer"><img src={selected.idImageUrl} alt="Valid ID" className="h-44 w-full rounded-lg border border-slate-200 object-cover bg-slate-100" /></a> : <div className="flex h-44 items-center justify-center rounded-lg border border-dashed border-slate-200 bg-slate-50 text-xs text-slate-400">No image</div>}
-                  </div>
+                  <PreviewField
+                    label="Profile image"
+                    url={selected.profileImageUrl}
+                    alt="Profile"
+                    onPreview={() => selected.profileImageUrl && setPreview({ url: selected.profileImageUrl, title: `${selected.fullName} — Profile image` })}
+                  />
+                  <PreviewField
+                    label="Valid ID front image"
+                    url={selected.idImageUrl}
+                    alt="Valid ID front"
+                    onPreview={() => selected.idImageUrl && setPreview({ url: selected.idImageUrl, title: `${selected.fullName} — Valid ID front` })}
+                  />
+                  <PreviewField
+                    label="Valid ID back image"
+                    url={selected.idBackImageUrl}
+                    alt="Valid ID back"
+                    onPreview={() => selected.idBackImageUrl && setPreview({ url: selected.idBackImageUrl, title: `${selected.fullName} — Valid ID back` })}
+                  />
                 </div>
+                <p className="text-xs text-slate-400">Click an image to view it full screen.</p>
 
                 {selected.status === 'rejected' && selected.rejectionReason ? (
                   <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
@@ -195,6 +208,48 @@ export function RegistrationRequests() {
               <Button variant="destructive" onClick={() => void doReview('rejected')} disabled={!!busyId || !reason.trim()}>{busyId ? 'Rejecting...' : 'Reject request'}</Button>
             </div>
           </div>
+        </div>
+      )}
+      <ImagePreviewDialog
+        open={!!preview}
+        onOpenChange={(open) => { if (!open) setPreview(null) }}
+        src={preview?.url ?? null}
+        title={preview?.title}
+      />
+    </div>
+  )
+}
+
+function PreviewField({
+  label,
+  url,
+  alt,
+  onPreview,
+}: {
+  label: string
+  url: string | null
+  alt: string
+  onPreview: () => void
+}) {
+  return (
+    <div className="space-y-2">
+      <p className="text-xs font-medium text-slate-500">{label}</p>
+      {url ? (
+        <button
+          type="button"
+          onClick={onPreview}
+          className="group block w-full cursor-zoom-in overflow-hidden rounded-lg border border-slate-200 bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40"
+          aria-label={`View ${label} full screen`}
+        >
+          <img
+            src={url}
+            alt={alt}
+            className="h-44 w-full object-cover transition-transform duration-200 group-hover:scale-[1.02]"
+          />
+        </button>
+      ) : (
+        <div className="flex h-44 items-center justify-center rounded-lg border border-dashed border-slate-200 bg-slate-50 text-xs text-slate-400">
+          No image
         </div>
       )}
     </div>

@@ -11,6 +11,7 @@ import { listCameras, getCamera, updateCamera, captureCameraFrame, getCameraRunt
 import { evaluateGateAction, applyGateAction, setGateSafety, listGateEvents } from './services/gate/GateDecisionService.ts';
 import { startCameraPolling } from './services/camera/CameraPollingService.ts';
 import { hasSupabaseDetectionsConfig } from './services/supabase.ts';
+import { submitRegistration, RegistrationError } from './services/registration/RegistrationService.ts';
 
 assertRoboflowStartupConfig();
 
@@ -105,6 +106,26 @@ async function handler(req: http.IncomingMessage, res: http.ServerResponse) {
           },
         },
       });
+    }
+
+    // Public mobile self-registration (account + documents created server-side with service role).
+    if (method === 'POST' && pathname === '/api/registrations') {
+      try {
+        const body = await readJsonBody<Record<string, unknown>>(req, 40 * 1024 * 1024);
+        const result = await submitRegistration(body);
+        return sendJson(res, 201, result);
+      } catch (err) {
+        if (err instanceof RegistrationError) {
+          return sendJson(res, err.status, { error: err.message });
+        }
+        if (err instanceof Error && err.message === 'Payload too large') {
+          return sendJson(res, 413, { error: 'Uploaded images are too large. Please use smaller photos.' });
+        }
+        if (err instanceof Error && err.message === 'Invalid JSON body') {
+          return sendJson(res, 400, { error: 'Invalid request body.' });
+        }
+        throw err;
+      }
     }
 
     if (pathname.startsWith('/api/') && !requireAuth(req)) {

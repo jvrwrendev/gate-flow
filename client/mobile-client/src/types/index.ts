@@ -102,7 +102,7 @@ export type LoginPayload = {
 };
 
 export type Gender = 'Male' | 'Female' | 'Other' | 'Prefer not to say';
-export type IdType = 'national_id' | 'drivers_license';
+export type IdType = 'national_id' | 'drivers_license' | 'other_valid_id';
 
 export type RegisterPayload = {
   name: string;
@@ -112,6 +112,7 @@ export type RegisterPayload = {
   idType: IdType;
   profileImageUri: string;
   idImageUri: string;
+  idBackImageUri: string;
   password: string;
 };
 

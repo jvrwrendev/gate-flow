@@ -1,7 +1,7 @@
 import { requireSupabase } from './supabase'
 
-export type RegistrationRequestStatus = 'pending' | 'approved' | 'rejected'
-export type RegistrationIdType = 'national_id' | 'drivers_license'
+export type RegistrationRequestStatus = 'pending' | 'approved' | 'rejected' | 'suspended'
+export type RegistrationIdType = 'national_id' | 'drivers_license' | 'other_valid_id'
 
 export interface RegistrationRequest {
   id: string
@@ -15,6 +15,8 @@ export interface RegistrationRequest {
   idType: RegistrationIdType
   idImagePath: string | null
   idImageUrl: string | null
+  idBackImagePath: string | null
+  idBackImageUrl: string | null
   status: RegistrationRequestStatus
   rejectionReason: string | null
   reviewedBy: string | null
@@ -32,6 +34,7 @@ type Row = {
   profile_image_path: string | null
   id_type: RegistrationIdType
   id_image_path: string | null
+  id_back_image_path: string | null
   status: RegistrationRequestStatus
   rejection_reason: string | null
   reviewed_by: string | null
@@ -47,7 +50,7 @@ async function signedUrl(path: string | null): Promise<string | null> {
   return data.signedUrl
 }
 
-function mapRow(row: Row, profileImageUrl: string | null, idImageUrl: string | null): RegistrationRequest {
+function mapRow(row: Row, profileImageUrl: string | null, idImageUrl: string | null, idBackImageUrl: string | null): RegistrationRequest {
   return {
     id: row.id,
     userId: row.user_id,
@@ -60,6 +63,8 @@ function mapRow(row: Row, profileImageUrl: string | null, idImageUrl: string | n
     idType: row.id_type,
     idImagePath: row.id_image_path ?? null,
     idImageUrl,
+    idBackImagePath: row.id_back_image_path ?? null,
+    idBackImageUrl,
     status: row.status,
     rejectionReason: row.rejection_reason ?? null,
     reviewedBy: row.reviewed_by ?? null,
@@ -72,11 +77,11 @@ export async function fetchRegistrationRequests(): Promise<RegistrationRequest[]
   const client = requireSupabase()
   const { data, error } = await client
     .from('registration_requests')
-    .select('id,user_id,email,full_name,contact_number,gender,profile_image_path,id_type,id_image_path,status,rejection_reason,reviewed_by,reviewed_at,created_at')
+    .select('id,user_id,email,full_name,contact_number,gender,profile_image_path,id_type,id_image_path,id_back_image_path,status,rejection_reason,reviewed_by,reviewed_at,created_at')
     .order('created_at', { ascending: false })
   if (error) throw new Error(error.message)
   const rows = (data || []) as Row[]
-  return Promise.all(rows.map(async (row) => mapRow(row, await signedUrl(row.profile_image_path), await signedUrl(row.id_image_path))))
+  return Promise.all(rows.map(async (row) => mapRow(row, await signedUrl(row.profile_image_path), await signedUrl(row.id_image_path), await signedUrl(row.id_back_image_path))))
 }
 
 export async function reviewRegistrationRequest(requestId: string, decision: 'approved' | 'rejected', rejectionReason?: string): Promise<void> {
@@ -89,6 +94,29 @@ export async function reviewRegistrationRequest(requestId: string, decision: 'ap
   if (error) throw new Error(error.message)
 }
 
+export async function suspendRegistrationRequest(requestId: string): Promise<void> {
+  const client = requireSupabase()
+  const { error } = await client.rpc('admin_suspend_registration', { p_request_id: requestId })
+  if (error) throw new Error(error.message)
+}
+
+export async function deleteRegistrationRequest(request: RegistrationRequest): Promise<void> {
+  const client = requireSupabase()
+  const { error } = await client.rpc('admin_delete_registration', { p_request_id: request.id })
+  if (error) throw new Error(error.message)
+
+  const paths = [request.profileImagePath, request.idImagePath, request.idBackImagePath].filter(
+    (path): path is string => Boolean(path)
+  )
+  if (paths.length) {
+    // Best effort: the auth user and request are already deleted.
+    await client.storage.from('registration-documents').remove(paths).catch(() => {})
+  }
+}
+
 export function formatIdType(value: RegistrationIdType): string {
-  return value === 'national_id' ? 'National ID' : "Driver's License"
+  if (value === 'national_id') return 'National ID'
+  if (value === 'drivers_license') return "Driver's License"
+  if (value === 'other_valid_id') return 'Other Valid ID'
+  return value
 }

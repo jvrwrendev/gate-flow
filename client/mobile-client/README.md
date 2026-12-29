@@ -39,6 +39,9 @@ Set the backend base URL before wiring real data:
 EXPO_PUBLIC_API_BASE_URL=http://localhost:4000
 ```
 
+- In Expo Go/development the app auto-derives the API host from the Expo dev server (`http://<dev-host>:4000`) when `EXPO_PUBLIC_API_BASE_URL` is not set.
+- Mobile self-registration posts to `POST /api/registrations` on the GATEGUARD API. The API creates the auth user (email pre-confirmed), uploads profile/ID images to the private `registration-documents` bucket, and stores a pending request for admin review — no Supabase email confirmation step is required on mobile.
+
 ## Project structure
 
 ```

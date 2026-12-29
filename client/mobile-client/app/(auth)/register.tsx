@@ -26,6 +26,7 @@ const genderOptions = [
 const idTypeOptions = [
   { label: 'National ID', value: 'national_id' },
   { label: "Driver's License", value: 'drivers_license' },
+  { label: 'Other Valid ID', value: 'other_valid_id' },
 ];
 
 const STEPS = [
@@ -34,11 +35,15 @@ const STEPS = [
   { id: 3, title: 'Account security' },
 ] as const;
 
+// Testing only: set to true to show the confirmation dialog before submitting.
+const SHOW_CONFIRMATION_DIALOG = false;
+
 type StepId = 1 | 2 | 3;
 
 function formatIdType(value?: string) {
   if (value === 'national_id') return 'National ID';
   if (value === 'drivers_license') return "Driver's License";
+  if (value === 'other_valid_id') return 'Other Valid ID';
   return '—';
 }
 
@@ -69,6 +74,7 @@ export default function RegisterScreen() {
       idType: undefined as any,
       profileImageUri: '',
       idImageUri: '',
+      idBackImageUri: '',
       password: '',
       confirmPassword: '',
     },
@@ -78,7 +84,7 @@ export default function RegisterScreen() {
 
   const canGoNext = async () => {
     if (step === 1) return trigger(['name', 'email', 'phone', 'gender']);
-    if (step === 2) return trigger(['profileImageUri', 'idType', 'idImageUri']);
+    if (step === 2) return trigger(['profileImageUri', 'idType', 'idImageUri', 'idBackImageUri']);
     return trigger(['password', 'confirmPassword']);
   };
 
@@ -95,7 +101,7 @@ export default function RegisterScreen() {
 
   const openConfirmation = async () => {
     setError(null);
-    const ok = await trigger(['name', 'email', 'phone', 'gender', 'profileImageUri', 'idType', 'idImageUri', 'password', 'confirmPassword']);
+    const ok = await trigger(['name', 'email', 'phone', 'gender', 'profileImageUri', 'idType', 'idImageUri', 'idBackImageUri', 'password', 'confirmPassword']);
     if (!ok) return;
     setConfirmOpen(true);
   };
@@ -127,6 +133,7 @@ export default function RegisterScreen() {
       idType: formatIdType(v.idType),
       profileImageUri: v.profileImageUri || '',
       idImageUri: v.idImageUri || '',
+      idBackImageUri: v.idBackImageUri || '',
     };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [confirmOpen, step]);
@@ -319,12 +326,30 @@ export default function RegisterScreen() {
                 name="idImageUri"
                 render={({ field: { onChange, value } }) => (
                   <ImageUploadField
-                    label="Valid ID photo"
-                    title="Upload valid ID"
-                    helperText="Upload a clear photo of your selected ID."
+                    label="Valid ID front photo"
+                    title="Upload front of valid ID"
+                    helperText="Upload a clear photo of the front of your selected ID."
                     value={value || undefined}
                     onChange={(uri) => onChange(uri ?? '')}
                     error={errors.idImageUri?.message}
+                    aspect={[4, 3]}
+                    cameraLabel="Take photo"
+                    galleryLabel="Upload from gallery"
+                  />
+                )}
+              />
+
+              <Controller
+                control={control}
+                name="idBackImageUri"
+                render={({ field: { onChange, value } }) => (
+                  <ImageUploadField
+                    label="Valid ID back photo"
+                    title="Upload back of valid ID"
+                    helperText="Upload a clear photo of the back of your selected ID."
+                    value={value || undefined}
+                    onChange={(uri) => onChange(uri ?? '')}
+                    error={errors.idBackImageUri?.message}
                     aspect={[4, 3]}
                     cameraLabel="Take photo"
                     galleryLabel="Upload from gallery"
@@ -417,9 +442,13 @@ export default function RegisterScreen() {
                 <Button size="lg" onPress={() => void goNext()} className="flex-1">
                   Continue
                 </Button>
-              ) : (
+              ) : SHOW_CONFIRMATION_DIALOG ? (
                 <Button size="lg" onPress={() => void openConfirmation()} className="flex-1">
                   Review details
+                </Button>
+              ) : (
+                <Button size="lg" loading={isLoading} disabled={isLoading} onPress={() => handleSubmit(onSubmit)()} className="flex-1">
+                  Create account
                 </Button>
               )}
             </StyledView>
@@ -436,6 +465,7 @@ export default function RegisterScreen() {
         </StyledView>
       </StyledView>
 
+      {SHOW_CONFIRMATION_DIALOG ? (
       <Modal visible={confirmOpen} transparent animationType="fade" onRequestClose={() => setConfirmOpen(false)}>
         <StyledView className="flex-1 justify-end bg-black/40">
           <Pressable style={{ flex: 1 }} onPress={() => setConfirmOpen(false)} />
@@ -480,9 +510,18 @@ export default function RegisterScreen() {
                 <SummaryRow label="Valid ID type" value={summary.idType} />
 
                 <StyledView className="gap-2">
-                  <StyledText className="text-[14px] font-medium text-muted-foreground">Valid ID photo</StyledText>
+                  <StyledText className="text-[14px] font-medium text-muted-foreground">Valid ID front photo</StyledText>
                   {summary.idImageUri ? (
                     <Image source={{ uri: summary.idImageUri }} style={{ width: '100%', height: 190, borderRadius: 12 }} resizeMode="cover" />
+                  ) : (
+                    <StyledText className="text-[15px] text-foreground">—</StyledText>
+                  )}
+                </StyledView>
+
+                <StyledView className="gap-2">
+                  <StyledText className="text-[14px] font-medium text-muted-foreground">Valid ID back photo</StyledText>
+                  {summary.idBackImageUri ? (
+                    <Image source={{ uri: summary.idBackImageUri }} style={{ width: '100%', height: 190, borderRadius: 12 }} resizeMode="cover" />
                   ) : (
                     <StyledText className="text-[15px] text-foreground">—</StyledText>
                   )}
@@ -507,6 +546,7 @@ export default function RegisterScreen() {
           </StyledView>
         </StyledView>
       </Modal>
+      ) : null}
     </Screen>
   );
 }

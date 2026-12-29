@@ -1,4 +1,22 @@
-const BASE = (process.env.EXPO_PUBLIC_API_BASE_URL || '').replace(/\/$/, '');
+import Constants from 'expo-constants';
+
+function resolveApiBaseUrl(): string {
+  const configured = (process.env.EXPO_PUBLIC_API_BASE_URL || '').trim().replace(/\/$/, '');
+  if (configured) return configured;
+
+  // In Expo Go/development, reuse the dev-server LAN host and the API port (4000).
+  const hostUri =
+    (Constants.expoConfig as { hostUri?: string } | null)?.hostUri ||
+    (Constants as unknown as { expoGoConfig?: { debuggerHost?: string } }).expoGoConfig?.debuggerHost ||
+    '';
+  const host = hostUri.split(':')[0];
+  if (host) return `http://${host}:4000`;
+
+  return 'http://localhost:4000';
+}
+
+export const API_BASE_URL = resolveApiBaseUrl();
+const BASE = API_BASE_URL;
 
 export class ApiError extends Error {
   status: number;

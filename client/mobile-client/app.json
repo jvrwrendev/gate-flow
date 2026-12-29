@@ -1,7 +1,7 @@
 {
   "expo": {
-    "name": "GATEGUARD",
-    "slug": "mobile-client",
+    "name": "Barrier Gate AI",
+    "slug": "BarrierGateAI",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
