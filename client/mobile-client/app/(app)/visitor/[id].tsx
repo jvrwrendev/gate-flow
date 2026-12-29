@@ -10,7 +10,7 @@ import { ErrorState } from '@/src/components/layout/error-state';
 import { StatusPill } from '@/src/components/shared/status-pill';
 import { useAsyncData } from '@/src/hooks/useAsyncData';
 import { useAuth } from '@/src/context/AuthContext';
-import * as visitorsService from '@/src/services/visitors.mock';
+import * as visitorsService from '@/src/services/visitors';
 import type { VisitorPass } from '@/src/types';
 import { formatDateTime } from '@/src/lib/formatters';
 import { Users } from 'lucide-react-native';

@@ -24,7 +24,7 @@ export default function AboutScreen() {
           <StyledText className="text-sm text-muted-foreground">Version {version}</StyledText>
           <StyledView className="mt-1 rounded-full border border-border bg-accent px-3 py-1">
             <StyledText className="text-[13px] font-medium text-accent-foreground">
-              Mock prototype
+              Mobile client
             </StyledText>
           </StyledView>
         </Card>

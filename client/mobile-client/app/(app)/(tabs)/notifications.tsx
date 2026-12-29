@@ -11,7 +11,7 @@ import { EmptyState } from '@/src/components/layout/empty-state';
 import { NotificationItem } from '@/src/components/shared/notification-item';
 import { useAuth } from '@/src/context/AuthContext';
 import { useAsyncData } from '@/src/hooks/useAsyncData';
-import * as notificationsService from '@/src/services/notifications.mock';
+import * as notificationsService from '@/src/services/notifications';
 import type { Notification } from '@/src/types';
 import { Bell } from 'lucide-react-native';
 

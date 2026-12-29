@@ -14,7 +14,7 @@ import { ImageUploadField } from '@/src/components/shared/image-upload-field';
 import { useAuth } from '@/src/context/AuthContext';
 import { visitorPassSchema, type VisitorPassSchema } from '@/src/lib/schemas';
 import { VEHICLE_TYPES } from '@/src/lib/constants';
-import * as visitorsService from '@/src/services/visitors.mock';
+import * as visitorsService from '@/src/services/visitors';
 
 
 const typeOptions = VEHICLE_TYPES.map((t) => ({ label: t, value: t }));

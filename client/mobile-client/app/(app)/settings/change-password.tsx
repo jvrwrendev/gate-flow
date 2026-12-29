@@ -85,7 +85,7 @@ export default function ChangePasswordScreen() {
           <StyledView className="flex-row items-center gap-2 rounded-2xl border border-success/20 bg-success/10 p-4">
             <CheckCircle2 size={18} color="#16a34a" />
             <StyledText className="flex-1 text-sm font-medium text-foreground">
-              Password updated successfully (mock).
+              Password updated successfully.
             </StyledText>
           </StyledView>
         ) : null}

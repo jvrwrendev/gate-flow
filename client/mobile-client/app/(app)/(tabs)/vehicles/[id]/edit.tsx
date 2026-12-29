@@ -17,7 +17,7 @@ import { useAuth } from '@/src/context/AuthContext';
 import { useAsyncData } from '@/src/hooks/useAsyncData';
 import { vehicleSchema, type VehicleSchema } from '@/src/lib/schemas';
 import { VEHICLE_TYPES } from '@/src/lib/constants';
-import * as vehiclesService from '@/src/services/vehicles.mock';
+import * as vehiclesService from '@/src/services/vehicles';
 import type { Vehicle } from '@/src/types';
 
 const typeOptions = VEHICLE_TYPES.map((t) => ({ label: t, value: t }));

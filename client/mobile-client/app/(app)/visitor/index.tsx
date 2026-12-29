@@ -12,7 +12,7 @@ import { EmptyState } from '@/src/components/layout/empty-state';
 import { StatusPill } from '@/src/components/shared/status-pill';
 import { useAuth } from '@/src/context/AuthContext';
 import { useAsyncData } from '@/src/hooks/useAsyncData';
-import * as visitorsService from '@/src/services/visitors.mock';
+import * as visitorsService from '@/src/services/visitors';
 import type { VisitorPass } from '@/src/types';
 import { formatDateTime } from '@/src/lib/formatters';
 import { Plus, Users, ChevronRight } from 'lucide-react-native';

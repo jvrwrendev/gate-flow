@@ -21,7 +21,7 @@ import { StatusPill } from '@/src/components/shared/status-pill';
 import { ApprovalTimeline } from '@/src/components/shared/approval-timeline';
 import { useAsyncData } from '@/src/hooks/useAsyncData';
 import { useAuth } from '@/src/context/AuthContext';
-import * as vehiclesService from '@/src/services/vehicles.mock';
+import * as vehiclesService from '@/src/services/vehicles';
 import type { Vehicle } from '@/src/types';
 import { formatDate, formatDateTime } from '@/src/lib/formatters';
 

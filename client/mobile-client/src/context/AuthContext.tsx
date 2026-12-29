@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useState, useCallback } from 'react';
 import type { ReactNode } from 'react';
-import * as authService from '@/src/services/auth.mock';
+import * as authService from '@/src/services/auth';
 import type { AuthSession, LoginPayload, RegisterPayload, User } from '@/src/types';
 
 interface AuthContextValue {

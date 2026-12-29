@@ -16,10 +16,10 @@ import { Avatar } from '@/src/components/shared/avatar';
 import { StatusPill } from '@/src/components/shared/status-pill';
 import { useAuth } from '@/src/context/AuthContext';
 import { useAsyncData } from '@/src/hooks/useAsyncData';
-import * as vehiclesService from '@/src/services/vehicles.mock';
-import * as historyService from '@/src/services/history.mock';
-import * as notificationsService from '@/src/services/notifications.mock';
-import * as visitorsService from '@/src/services/visitors.mock';
+import * as vehiclesService from '@/src/services/vehicles';
+import * as historyService from '@/src/services/history';
+import * as notificationsService from '@/src/services/notifications';
+import * as visitorsService from '@/src/services/visitors';
 import type { Vehicle, AccessLog, Notification, VisitorPass } from '@/src/types';
 import {
   Plus,

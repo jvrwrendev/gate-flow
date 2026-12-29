@@ -13,7 +13,7 @@ import { ImageUploadField } from '@/src/components/shared/image-upload-field';
 import { useAuth } from '@/src/context/AuthContext';
 import { vehicleSchema, type VehicleSchema } from '@/src/lib/schemas';
 import { VEHICLE_TYPES } from '@/src/lib/constants';
-import * as vehiclesService from '@/src/services/vehicles.mock';
+import * as vehiclesService from '@/src/services/vehicles';
 
 
 const typeOptions = VEHICLE_TYPES.map((t) => ({ label: t, value: t }));

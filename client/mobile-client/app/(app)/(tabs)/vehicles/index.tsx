@@ -10,7 +10,7 @@ import { EmptyState } from '@/src/components/layout/empty-state';
 import { VehicleCard } from '@/src/components/shared/vehicle-card';
 import { useAuth } from '@/src/context/AuthContext';
 import { useAsyncData } from '@/src/hooks/useAsyncData';
-import * as vehiclesService from '@/src/services/vehicles.mock';
+import * as vehiclesService from '@/src/services/vehicles';
 import type { Vehicle } from '@/src/types';
 import { Plus, Car } from 'lucide-react-native';
 

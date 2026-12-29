@@ -1,18 +1,12 @@
 # GATEGUARD User Mobile App
 
-A professional, minimalist AI Automatic Barrier Gate user mobile application prototype built with **React Native**, **Expo**, **TypeScript**, **NativeWind (Tailwind CSS)**, and shadcn/ui-inspired reusable components.
+GATEGUARD mobile client built with **React Native**, **Expo**, **TypeScript**, **NativeWind (Tailwind CSS)**, and reusable UI components.
 
-> **Mock-only mode** — This prototype uses in-memory mock data and simulated network delays. No real backend, authentication provider, database, AI model, or hardware is integrated.
+## Current state
 
-## Features
-
-- Authentication (login, register, forgot password)
-- Dashboard with vehicle overview, recent activity, stats, and quick actions
-- My Vehicles (register, view, manage) with approval tracking
-- Visitor Access (request temporary passes, list, detail)
-- Access History with entry/exit filters
-- Notifications feed with read/unread states
-- Profile & Settings (personal info, notification preferences, logout)
+- Mock/demo data has been removed.
+- Service modules (`src/services/*`) are now API-ready placeholders (no seeded in-memory records).
+- Authentication and domain screens will show empty/not-connected states until real backend endpoints are wired.
 
 ## Tech stack
 
@@ -20,10 +14,8 @@ A professional, minimalist AI Automatic Barrier Gate user mobile application pro
 - React Native 0.88 + React 19
 - TypeScript (strict)
 - NativeWind v4 + Tailwind CSS 3
-- React Native Reusables-style primitives (custom `ui/` kit with `class-variance-authority`)
+- React Hook Form + Zod
 - Lucide icons (`lucide-react-native`)
-- Form handling: `react-hook-form` + `zod`
-- Date formatting: `date-fns`
 
 ## Getting started
 
@@ -32,19 +24,20 @@ npm install
 npx expo start
 ```
 
-Then scan the QR code with the Expo Go app, or run:
+Then scan the QR code with Expo Go, or run:
 
 ```bash
 npx expo start --android
 npx expo start --ios
 ```
 
-## Demo account
+## Configuration
 
-- **Email:** `demo@gateguard.app`
-- **Password:** `password`
+Set the backend base URL before wiring real data:
 
-You can also register a new mock account.
+```bash
+EXPO_PUBLIC_API_BASE_URL=http://localhost:4000
+```
 
 ## Project structure
 
@@ -56,18 +49,12 @@ app/                 # Expo Router screens
     visitor/         # Visitor pass stack
     settings/        # Settings stack
 src/
-  components/ui/     # Reusable shadcn-inspired primitives
+  components/ui/     # Reusable UI primitives
   components/layout/ # Screen, empty/error/loading states, form field
-  components/shared/ # Vehicle card, access log item, notification item, etc.
-  context/           # Auth context (mock session)
-  data/mocks/        # Seed mock data
+  components/shared/ # Domain components
+  context/           # Auth context
   hooks/             # Async data hook
   lib/               # Utils, formatters, constants, schemas
-  services/          # Mock API services
+  services/          # API/service layer (no mock seed data)
   types/             # TypeScript domain types
 ```
-
-## Notes
-
-- All state resets on app reload because data is kept in memory.
-- The architecture separates mock services behind clear interfaces, making future real API integration straightforward.

@@ -46,8 +46,3 @@ export type AccessDirection = (typeof ACCESS_DIRECTIONS)[number];
 export const ACCESS_RESULTS = ['GRANTED', 'DENIED'] as const;
 
 export type AccessResult = (typeof ACCESS_RESULTS)[number];
-
-export const MOCK_DELAY = {
-  min: 400,
-  max: 900,
-} as const;

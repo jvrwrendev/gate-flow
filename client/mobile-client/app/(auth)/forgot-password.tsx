@@ -10,7 +10,7 @@ import { FormField } from '@/src/components/layout/form-field';
 import { Screen } from '@/src/components/layout/screen';
 import { BottomActionBar } from '@/src/components/layout/bottom-action-bar';
 import { forgotPasswordSchema, type ForgotPasswordSchema } from '@/src/lib/schemas';
-import * as authService from '@/src/services/auth.mock';
+import * as authService from '@/src/services/auth';
 import { MailCheck } from 'lucide-react-native';
 
 export default function ForgotPasswordScreen() {

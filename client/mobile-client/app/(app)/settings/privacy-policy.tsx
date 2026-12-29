@@ -9,7 +9,7 @@ import { ScreenHeader } from '@/src/components/layout/screen-header';
 const sections = [
   {
     title: 'Information we collect',
-    body: 'GATEGUARD collects account details, vehicle information, visitor pass requests, and access activity records to provide secure gate access management. In this prototype, all data is mock and stored locally in memory.',
+    body: 'GATEGUARD collects account details, vehicle information, visitor pass requests, and access activity records to provide secure gate access management.',
   },
   {
     title: 'How we use information',
@@ -17,7 +17,7 @@ const sections = [
   },
   {
     title: 'Data sharing',
-    body: 'Access-related information may be shared with authorized facility administrators and security personnel for operational and safety purposes. No real data is transmitted in this demo environment.',
+    body: 'Access-related information may be shared with authorized facility administrators and security personnel for operational and safety purposes. Data sharing is limited to authorized operational use.',
   },
   {
     title: 'Security',
@@ -51,8 +51,8 @@ export default function PrivacyPolicyScreen() {
         </Card>
 
         <Muted className="text-[13px] leading-relaxed">
-          This policy is provided for demonstration purposes within the GATEGUARD prototype and does
-          not constitute legal advice.
+          This policy is provided for informational purposes and should be reviewed with your
+          organization’s legal/privacy requirements before production use.
         </Muted>
       </StyledView>
     </Screen>

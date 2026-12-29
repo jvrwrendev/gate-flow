@@ -10,7 +10,7 @@ import { EmptyState } from '@/src/components/layout/empty-state';
 import { AccessLogItem } from '@/src/components/shared/access-log-item';
 import { useAuth } from '@/src/context/AuthContext';
 import { useAsyncData } from '@/src/hooks/useAsyncData';
-import * as historyService from '@/src/services/history.mock';
+import * as historyService from '@/src/services/history';
 import type { AccessLog, AccessDirection } from '@/src/types';
 import { History } from 'lucide-react-native';
 

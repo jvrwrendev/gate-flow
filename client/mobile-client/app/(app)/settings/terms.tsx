@@ -24,8 +24,8 @@ const sections = [
     body: 'The app may display access history, alerts, and status updates. In production environments, availability and accuracy depend on integrated systems and network conditions.',
   },
   {
-    title: 'Prototype notice',
-    body: 'This version of GATEGUARD is a mock-data prototype for demonstration only. Features, workflows, and content may change prior to production release.',
+    title: 'Service updates',
+    body: 'Features, workflows, and content may change as GATEGUARD is updated.',
   },
 ];
 
@@ -51,8 +51,7 @@ export default function TermsScreen() {
         </Card>
 
         <Muted className="text-[13px] leading-relaxed">
-          These terms are sample content for the GATEGUARD prototype and should be replaced with
-          approved legal terms for production use.
+          Review these terms with your organization’s legal requirements before production use.
         </Muted>
       </StyledView>
     </Screen>
