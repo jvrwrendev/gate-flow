@@ -6,6 +6,7 @@ import {
   type AccessDirection,
   type AccessResult,
 } from '@/src/lib/constants';
+import type { RegistrationVehicleType } from '@/src/data/vehicleCatalog';
 
 export type { ApprovalStatus, VehicleType, NotificationType, PassStatus, AccessDirection, AccessResult };
 
@@ -124,7 +125,7 @@ export type RegisterResult = {
 
 export type CreateVehiclePayload = {
   plateNumber: string;
-  type: VehicleType;
+  type: VehicleType | RegistrationVehicleType;
   brand: string;
   model: string;
   color: string;
