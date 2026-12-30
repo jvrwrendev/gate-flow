@@ -13,7 +13,8 @@ export default function VehiclesLayout() {
       }}
     >
       <Stack.Screen name="index" />
-      <Stack.Screen name="new" />
+      <Stack.Screen name="new/index" />
+      <Stack.Screen name="new/review" />
       <Stack.Screen name="[id]/index" />
       <Stack.Screen name="[id]/edit" />
     </Stack>

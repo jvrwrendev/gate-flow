@@ -1,11 +1,9 @@
 import { useMemo, useState } from 'react';
-import { Image, Modal, Pressable, ScrollView } from 'react-native';
+import { Modal, Pressable } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Controller, useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { AlertCircle, X } from 'lucide-react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { StyledPressable, StyledText, StyledView } from '@/src/components/ui/core';
+import { StyledText, StyledView } from '@/src/components/ui/core';
 import { Button } from '@/src/components/ui/button';
 import { Input } from '@/src/components/ui/input';
 import { SearchableSelect, type SearchableSelectOption } from '@/src/components/ui/searchable-select';
@@ -14,7 +12,6 @@ import { Screen } from '@/src/components/layout/screen';
 import { ScreenHeader } from '@/src/components/layout/screen-header';
 import { BottomActionBar } from '@/src/components/layout/bottom-action-bar';
 import { ImageUploadField } from '@/src/components/shared/image-upload-field';
-import { useAuth } from '@/src/context/AuthContext';
 import { registerVehicleSchema, type RegisterVehicleSchema } from '@/src/lib/schemas';
 import {
   getVehicleModels,
@@ -22,7 +19,6 @@ import {
   VEHICLE_BRANDS,
   VEHICLE_COLORS,
 } from '@/src/data/vehicleCatalog';
-import * as vehiclesService from '@/src/services/vehicles';
 
 const EMPTY_FORM = {
   plateNumber: '',
@@ -49,13 +45,7 @@ const COLOR_OPTIONS: SearchableSelectOption[] = VEHICLE_COLORS.map((color) => ({
 }));
 
 export default function NewVehicleScreen() {
-  const { user } = useAuth();
   const router = useRouter();
-  const insets = useSafeAreaInsets();
-
-  const [submitError, setSubmitError] = useState<string | null>(null);
-  const [reviewValues, setReviewValues] = useState<RegisterVehicleSchema | null>(null);
-  const [isRegistering, setIsRegistering] = useState(false);
   const [discardOpen, setDiscardOpen] = useState(false);
 
   const {
@@ -103,42 +93,24 @@ export default function NewVehicleScreen() {
   };
 
   const openReview = () => {
-    setSubmitError(null);
     void handleSubmit((values) => {
-      setReviewValues(values);
+      router.push({
+        pathname: '/vehicles/new/review',
+        params: {
+          plateNumber: values.plateNumber,
+          type: values.type,
+          brand: values.brand,
+          model: values.model,
+          color: values.color,
+          photoUrl: values.photoUrl ?? '',
+        },
+      });
     })();
-  };
-
-  const closeReview = () => {
-    if (isRegistering) return;
-    setReviewValues(null);
-    setSubmitError(null);
-  };
-
-  const confirmRegistration = async () => {
-    if (!reviewValues || isRegistering) return;
-    if (!user) {
-      setSubmitError('You need to be signed in to register a vehicle.');
-      return;
-    }
-
-    setSubmitError(null);
-    setIsRegistering(true);
-    try {
-      const vehicle = await vehiclesService.createVehicle(user.id, reviewValues);
-      setReviewValues(null);
-      router.replace(`/vehicles/${vehicle.id}`);
-    } catch (e) {
-      setSubmitError(e instanceof Error ? e.message : 'Failed to register vehicle');
-    } finally {
-      setIsRegistering(false);
-    }
   };
 
   const handleDiscardPress = () => {
     if (!hasUnsavedChanges) {
       reset(EMPTY_FORM);
-      setSubmitError(null);
       return;
     }
     setDiscardOpen(true);
@@ -146,11 +118,8 @@ export default function NewVehicleScreen() {
 
   const confirmDiscard = () => {
     reset(EMPTY_FORM);
-    setSubmitError(null);
     setDiscardOpen(false);
   };
-
-  const reviewColor = VEHICLE_COLORS.find((color) => color.value === reviewValues?.color);
 
   return (
     <Screen
@@ -165,7 +134,6 @@ export default function NewVehicleScreen() {
               className="px-4"
               style={{ flex: 1 }}
               onPress={handleDiscardPress}
-              disabled={isRegistering}
             >
               Discard
             </Button>
@@ -173,7 +141,6 @@ export default function NewVehicleScreen() {
               className="px-4"
               style={{ flex: 1.4 }}
               onPress={openReview}
-              loading={isRegistering}
             >
               Register Vehicle
             </Button>
@@ -337,112 +304,6 @@ export default function NewVehicleScreen() {
       </StyledView>
 
       <Modal
-        visible={reviewValues !== null}
-        transparent
-        animationType="fade"
-        onRequestClose={closeReview}
-      >
-        <StyledView className="flex-1 justify-end bg-black/40">
-          <Pressable
-            style={{ flex: 1 }}
-            onPress={closeReview}
-            disabled={isRegistering}
-            accessibilityLabel="Close review"
-          />
-          {reviewValues ? (
-            <StyledView
-              className="max-h-[88%] rounded-t-3xl border-t border-border bg-background px-5 pt-4"
-              style={{ paddingBottom: Math.max(insets.bottom, 16) + 8 }}
-            >
-              <StyledView className="mb-4 flex-row items-start justify-between gap-4">
-                <StyledView className="flex-1">
-                  <StyledText className="text-xl font-semibold text-foreground">
-                    Review vehicle details
-                  </StyledText>
-                  <StyledText className="mt-1 text-[15px] leading-6 text-muted-foreground">
-                    Confirm the details before registering this vehicle.
-                  </StyledText>
-                </StyledView>
-                <StyledPressable
-                  onPress={closeReview}
-                  disabled={isRegistering}
-                  accessibilityRole="button"
-                  accessibilityLabel="Close"
-                  hitSlop={8}
-                  className="h-10 w-10 items-center justify-center rounded-full bg-muted"
-                >
-                  <X size={20} color="#334155" />
-                </StyledPressable>
-              </StyledView>
-
-              <ScrollView
-                showsVerticalScrollIndicator={false}
-                contentContainerStyle={{ paddingBottom: 8 }}
-              >
-                <StyledView className="gap-4">
-                  {reviewValues.photoUrl ? (
-                    <Image
-                      source={{ uri: reviewValues.photoUrl }}
-                      style={{ width: '100%', height: 180, borderRadius: 12 }}
-                      resizeMode="cover"
-                    />
-                  ) : (
-                    <StyledView className="h-28 items-center justify-center rounded-xl border border-border bg-muted/40">
-                      <StyledText className="text-sm text-muted-foreground">
-                        No vehicle image added
-                      </StyledText>
-                    </StyledView>
-                  )}
-
-                  <StyledView className="rounded-xl border border-border px-4">
-                    <SummaryRow label="Plate number" value={reviewValues.plateNumber} />
-                    <SummaryRow label="Vehicle type" value={reviewValues.type} />
-                    <SummaryRow label="Brand" value={reviewValues.brand} />
-                    <SummaryRow label="Model" value={reviewValues.model} />
-                    <SummaryRow
-                      label="Color"
-                      value={reviewValues.color}
-                      swatch={reviewColor?.swatch}
-                      isLast
-                    />
-                  </StyledView>
-                </StyledView>
-              </ScrollView>
-
-              {submitError ? (
-                <StyledView className="mt-3 flex-row items-start gap-2.5 rounded-xl border border-destructive/20 bg-destructive/5 px-4 py-3">
-                  <AlertCircle size={18} color="#DC2626" style={{ marginTop: 1 }} />
-                  <StyledText className="flex-1 text-sm leading-5 text-destructive">
-                    {submitError}
-                  </StyledText>
-                </StyledView>
-              ) : null}
-
-              <StyledView className="mt-4 flex-row gap-3">
-                <Button
-                  variant="outline"
-                  className="px-4"
-                  style={{ flex: 1 }}
-                  onPress={closeReview}
-                  disabled={isRegistering}
-                >
-                  Cancel
-                </Button>
-                <Button
-                  className="px-4"
-                  style={{ flex: 1.4 }}
-                  onPress={() => void confirmRegistration()}
-                  loading={isRegistering}
-                >
-                  Confirm
-                </Button>
-              </StyledView>
-            </StyledView>
-          ) : null}
-        </StyledView>
-      </Modal>
-
-      <Modal
         visible={discardOpen}
         transparent
         animationType="fade"
@@ -477,41 +338,5 @@ export default function NewVehicleScreen() {
         </StyledView>
       </Modal>
     </Screen>
-  );
-}
-
-function SummaryRow({
-  label,
-  value,
-  swatch,
-  isLast = false,
-}: {
-  label: string;
-  value: string;
-  swatch?: string;
-  isLast?: boolean;
-}) {
-  return (
-    <StyledView
-      className={`flex-row items-center justify-between gap-4 py-3 ${
-        isLast ? '' : 'border-b border-border'
-      }`}
-    >
-      <StyledText className="text-sm text-muted-foreground">{label}</StyledText>
-      <StyledView className="flex-1 flex-row items-center justify-end gap-2">
-        {swatch ? (
-          <StyledView
-            style={{ backgroundColor: swatch, borderColor: '#CBD5E1', borderWidth: 1 }}
-            className="h-4 w-4 rounded-full"
-          />
-        ) : null}
-        <StyledText
-          className="text-right text-[15px] font-medium text-foreground"
-          numberOfLines={2}
-        >
-          {value}
-        </StyledText>
-      </StyledView>
-    </StyledView>
   );
 }

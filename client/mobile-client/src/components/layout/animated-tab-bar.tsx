@@ -121,8 +121,10 @@ export function AnimatedTabBar({ state, descriptors, navigation }: any) {
   const insets = useSafeAreaInsets();
   const segments = useSegments();
   const bottom = Math.max(insets.bottom, 10);
+  const segmentList = segments as string[];
+  const vehiclesIndex = segmentList.indexOf('vehicles');
   const isVehicleRegistration =
-    segments[segments.length - 2] === 'vehicles' && segments[segments.length - 1] === 'new';
+    vehiclesIndex !== -1 && segmentList[vehiclesIndex + 1]?.split('/')[0] === 'new';
 
   if (isVehicleRegistration) {
     return null;
