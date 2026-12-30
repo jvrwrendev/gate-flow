@@ -57,7 +57,11 @@ export function Topbar({
   const [query, setQuery] = useState('')
   const [open, setOpen] = useState(false)
 
-  const crumbs = useMemo(() => titles[location.pathname] || 'GATEGUARD', [location.pathname])
+  const crumbs = useMemo(() => {
+    if (location.pathname.startsWith('/system/registration-requests/')) return 'Registration Request Details'
+    if (location.pathname.startsWith('/ai/logs/')) return 'Detection Record'
+    return titles[location.pathname] || 'GATEGUARD'
+  }, [location.pathname])
 
   const searchResults = useMemo(() => {
     if (query.trim().length < 2) return []

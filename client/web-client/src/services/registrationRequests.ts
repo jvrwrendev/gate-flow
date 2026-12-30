@@ -73,6 +73,19 @@ function mapRow(row: Row, profileImageUrl: string | null, idImageUrl: string | n
   }
 }
 
+export async function fetchRegistrationRequest(id: string): Promise<RegistrationRequest | null> {
+  const client = requireSupabase()
+  const { data, error } = await client
+    .from('registration_requests')
+    .select('id,user_id,email,full_name,contact_number,gender,profile_image_path,id_type,id_image_path,id_back_image_path,status,rejection_reason,reviewed_by,reviewed_at,created_at')
+    .eq('id', id)
+    .maybeSingle()
+  if (error) throw new Error(error.message)
+  if (!data) return null
+  const row = data as Row
+  return mapRow(row, await signedUrl(row.profile_image_path), await signedUrl(row.id_image_path), await signedUrl(row.id_back_image_path))
+}
+
 export async function fetchRegistrationRequests(): Promise<RegistrationRequest[]> {
   const client = requireSupabase()
   const { data, error } = await client

@@ -31,6 +31,7 @@ import { AuditLogs } from '@/pages/AuditLogs'
 import { AdminUsers } from '@/pages/AdminUsers'
 import { UserDetails } from '@/pages/UserDetails'
 import { RegistrationRequests } from '@/pages/RegistrationRequests'
+import { RegistrationRequestDetails } from '@/pages/RegistrationRequestDetails'
 import { RolesPermissions } from '@/pages/RolesPermissions'
 import { Settings } from '@/pages/Settings'
 import { Profile } from '@/pages/Profile'
@@ -77,6 +78,7 @@ export default function App() {
         <Route path="/system/admins" element={<RequirePermission permission="users:view"><AdminUsers /></RequirePermission>} />
         <Route path="/system/admins/:id" element={<RequirePermission permission="users:view"><UserDetails /></RequirePermission>} />
         <Route path="/system/registration-requests" element={<RequirePermission permission="users:manage"><RegistrationRequests /></RequirePermission>} />
+        <Route path="/system/registration-requests/:id" element={<RequirePermission permission="users:manage"><RegistrationRequestDetails /></RequirePermission>} />
         <Route path="/system/roles" element={<RequirePermission permission="roles:manage"><RolesPermissions /></RequirePermission>} />
         <Route path="/system/settings" element={<RequirePermission permission="settings:view"><Settings /></RequirePermission>} />
         <Route path="/profile" element={<RequirePermission permission="profile:view"><Profile /></RequirePermission>} />

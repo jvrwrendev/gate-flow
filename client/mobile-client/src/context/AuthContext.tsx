@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useCallback } from 'react';
+import React, { createContext, useContext, useState, useCallback, useEffect } from 'react';
 import type { ReactNode } from 'react';
 import * as authService from '@/src/services/auth';
 import type { AuthSession, LoginPayload, RegisterPayload, RegisterResult, User } from '@/src/types';
@@ -17,7 +17,22 @@ const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<AuthSession | null>(null);
-  const [isLoading, setIsLoading] = useState(false);
+  const [isLoading, setIsLoading] = useState(true);
+
+  useEffect(() => {
+    let active = true;
+    authService
+      .restoreSession()
+      .catch(() => null)
+      .then((restored) => {
+        if (!active) return;
+        setSession(restored);
+        setIsLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const login = useCallback(async (payload: LoginPayload) => {
     setIsLoading(true);
@@ -40,9 +55,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const logout = useCallback(async () => {
     setIsLoading(true);
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    setSession(null);
-    setIsLoading(false);
+    try {
+      await authService.logout();
+      setSession(null);
+    } finally {
+      setIsLoading(false);
+    }
   }, []);
 
   const updateUser = useCallback(

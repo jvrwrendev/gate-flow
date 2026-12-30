@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { Maximize2, Minimize2, MoreVertical, RefreshCw, VideoOff, WifiOff, ScanSearch, AlertCircle, Play, Square, Cpu, Camera as CameraIcon, Upload, Trash2 } from 'lucide-react'
 import { useApp } from '@/context/AppContext'
 import { useToast } from '@/components/ui/Toast'
@@ -6,7 +7,6 @@ import { Badge } from '@/components/ui/Badge'
 import { Button } from '@/components/ui/Button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card'
 import { Dropdown, DropdownItem } from '@/components/ui/Dropdown'
-import { Dialog, DialogContent } from '@/components/ui/Dialog'
 import { Select } from '@/components/ui/Field'
 import { PageHeader } from '@/components/shared/PageHeader'
 import { CaptureImage } from '@/components/shared/CaptureImage'
@@ -43,6 +43,7 @@ function normalizeSourceType(value: string | undefined): SourceType {
 }
 
 export function LiveMonitor() {
+  const navigate = useNavigate()
   const { data } = useApp()
   const { toast } = useToast()
   const { detections, cameras: apiCameras, health, refresh, sessionDetectionCount, setSessionDetectionCount } = useDetectionFeed({ pollMs: 4000, limit: 50 })
@@ -72,7 +73,6 @@ export function LiveMonitor() {
   const [liveByCamera, setLiveByCamera] = useState<Record<string, DetectionEvent | null>>({})
   const [liveSourceSizeByCamera, setLiveSourceSizeByCamera] = useState<Record<string, { width: number; height: number }>>({})
   const [mediaNodeByCamera, setMediaNodeByCamera] = useState<Record<string, HTMLVideoElement | HTMLImageElement | null>>({})
-  const [selectedHistory, setSelectedHistory] = useState<DetectionEvent | null>(null)
   const [ocrStatusByCamera, setOcrStatusByCamera] = useState<Record<string, string>>({})
   const [analyzedFrameSizeByCamera, setAnalyzedFrameSizeByCamera] = useState<Record<string, { width: number; height: number }>>({})
   const uploadInputRef = useRef<HTMLInputElement | null>(null)
@@ -670,7 +670,7 @@ export function LiveMonitor() {
                       fallbackText="Plate image unavailable"
                     />
                     {uploadResult.captureStatus && (
-                      <Button variant="outline" size="sm" className="mt-2" onClick={() => setSelectedHistory(uploadResult)}>View full capture details</Button>
+                      <Button variant="outline" size="sm" className="mt-2" onClick={() => navigate(`/ai/logs/${uploadResult.id}`)}>View full capture details</Button>
                     )}
                   </div>
                 )}
@@ -902,8 +902,8 @@ export function LiveMonitor() {
                         tabIndex={0}
                         role="button"
                         aria-label={`View saved detection ${log.id}`}
-                        onClick={() => setSelectedHistory(log)}
-                        onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); setSelectedHistory(log) } }}
+                        onClick={() => navigate(`/ai/logs/${log.id}`)}
+                        onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); navigate(`/ai/logs/${log.id}`) } }}
                         className="cursor-pointer transition-colors hover:bg-blue-50/50 focus-visible:bg-blue-50/60 focus-visible:outline-none"
                       >
                         <td className="whitespace-nowrap px-4 py-3 align-middle text-slate-600">{fmt(log.timestamp)}</td>
@@ -959,19 +959,6 @@ export function LiveMonitor() {
         </Card>
       </div>
 
-      <Dialog open={Boolean(selectedHistory)} onOpenChange={(open) => { if (!open) setSelectedHistory(null) }}>
-        {selectedHistory && (
-          <DialogContent
-            title="Detection Record"
-            description={`${selectedHistory.cameraName || selectedHistory.cameraId} · ${fmt(selectedHistory.timestamp)} · ${selectedHistory.id}`}
-            className="max-w-3xl"
-          >
-            <div className="p-4 sm:p-6">
-              <DetectionDetails event={selectedHistory} />
-            </div>
-          </DialogContent>
-        )}
-      </Dialog>
     </div>
   )
 }
