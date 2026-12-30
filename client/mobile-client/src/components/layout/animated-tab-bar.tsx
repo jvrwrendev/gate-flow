@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { Pressable, View, StyleSheet } from 'react-native';
 import type { BottomTabBarProps } from '@react-navigation/bottom-tabs';
+import { useSegments } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Animated, {
   useSharedValue,
@@ -118,7 +119,14 @@ function TabItem({
 
 export function AnimatedTabBar({ state, descriptors, navigation }: any) {
   const insets = useSafeAreaInsets();
+  const segments = useSegments();
   const bottom = Math.max(insets.bottom, 10);
+  const isVehicleRegistration =
+    segments[segments.length - 2] === 'vehicles' && segments[segments.length - 1] === 'new';
+
+  if (isVehicleRegistration) {
+    return null;
+  }
 
   return (
     <View
