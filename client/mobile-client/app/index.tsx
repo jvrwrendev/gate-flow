@@ -9,7 +9,7 @@ export default function Index() {
 
   useEffect(() => {
     if (isLoading) return;
-    router.replace(isAuthenticated ? '/(app)/(tabs)' : '/(auth)/login');
+    router.replace(isAuthenticated ? '/(app)/(tabs)' : '/(auth)/welcome');
   }, [isAuthenticated, isLoading, router]);
 
   return (

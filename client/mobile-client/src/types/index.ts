@@ -100,6 +100,7 @@ export interface AuthSession {
 export type LoginPayload = {
   email: string;
   password: string;
+  rememberMe?: boolean;
 };
 
 export type Gender = 'Male' | 'Female' | 'Other' | 'Prefer not to say';

@@ -1,6 +1,26 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { API_BASE_URL } from './api';
 import { isSupabaseConfigured, requireSupabase } from './supabase';
 import type { AuthSession, LoginPayload, RegisterPayload, RegisterResult, User } from '@/src/types';
+
+const REMEMBER_ME_KEY = 'gateguard:remember-me';
+
+export async function getRememberMePreference(): Promise<boolean> {
+  try {
+    const value = await AsyncStorage.getItem(REMEMBER_ME_KEY);
+    return value !== 'false';
+  } catch {
+    return true;
+  }
+}
+
+export async function setRememberMePreference(remember: boolean): Promise<void> {
+  try {
+    await AsyncStorage.setItem(REMEMBER_ME_KEY, remember ? 'true' : 'false');
+  } catch {
+    // Preference persistence is non-blocking.
+  }
+}
 
 function makeUser(payload: { id: string; email: string; name: string; phone: string; unit?: string }): User {
   return {
@@ -182,6 +202,13 @@ async function inactiveMessageFor(userId: string, profileStatus: string): Promis
 export async function restoreSession(): Promise<AuthSession | null> {
   if (!isSupabaseConfigured) return null;
   const client = requireSupabase();
+
+  const rememberMe = await getRememberMePreference();
+  if (!rememberMe) {
+    await client.auth.signOut().catch(() => {});
+    return null;
+  }
+
   const { data, error } = await client.auth.getSession();
   if (error) return null;
   const session = data.session;
@@ -214,6 +241,8 @@ export async function login(payload: LoginPayload): Promise<AuthSession> {
   }
   const client = requireSupabase();
   const email = payload.email.trim().toLowerCase();
+
+  await setRememberMePreference(payload.rememberMe ?? true);
 
   const { data, error } = await client.auth.signInWithPassword({ email, password: payload.password });
   if (error || !data.session || !data.user) {

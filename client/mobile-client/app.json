@@ -36,6 +36,15 @@
           "photosPermission": "Allow GATEGUARD to access your photos to upload vehicle images.",
           "cameraPermission": "Allow GATEGUARD to use your camera to capture vehicle images."
         }
+      ],
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Allow GATEGUARD to use your camera to scan and automatically capture license plates.",
+          "microphonePermission": false,
+          "recordAudioAndroid": false,
+          "barcodeScannerEnabled": false
+        }
       ]
     ],
     "experiments": {

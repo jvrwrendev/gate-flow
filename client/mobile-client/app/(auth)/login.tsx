@@ -1,8 +1,17 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useRouter } from 'expo-router';
 import { useForm, Controller } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { AlertCircle, Eye, EyeOff, Lock, Mail, ShieldCheck } from 'lucide-react-native';
+import {
+  AlertCircle,
+  Check,
+  ChevronLeft,
+  Eye,
+  EyeOff,
+  Lock,
+  Mail,
+  ShieldCheck,
+} from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { StyledImage, StyledPressable, StyledText, StyledView } from '@/src/components/ui/core';
 import { Button } from '@/src/components/ui/button';
@@ -12,6 +21,7 @@ import { FormField } from '@/src/components/layout/form-field';
 import { Screen } from '@/src/components/layout/screen';
 import { useAuth } from '@/src/context/AuthContext';
 import { loginSchema, type LoginSchema } from '@/src/lib/schemas';
+import { getRememberMePreference } from '@/src/services/auth';
 import { colors } from '@/src/theme/colors';
 
 const logo = require('@/assets/app-image/logo.png');
@@ -22,6 +32,19 @@ export default function LoginScreen() {
   const insets = useSafeAreaInsets();
   const [error, setError] = useState<string | null>(null);
   const [showPassword, setShowPassword] = useState(false);
+  const [rememberMe, setRememberMe] = useState(true);
+
+  useEffect(() => {
+    let active = true;
+    getRememberMePreference()
+      .then((preference) => {
+        if (active) setRememberMe(preference);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const {
     control,
@@ -36,7 +59,7 @@ export default function LoginScreen() {
     if (isLoading) return;
     setError(null);
     try {
-      await login(data);
+      await login({ ...data, rememberMe });
       router.replace('/');
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Unable to sign in. Please try again.');
@@ -56,6 +79,19 @@ export default function LoginScreen() {
       }}
     >
       <StyledView className="w-full max-w-[440px] flex-1 self-center px-6">
+        <StyledView className="flex-row items-center">
+          <StyledPressable
+            onPress={() => router.replace('/welcome')}
+            accessibilityRole="button"
+            accessibilityLabel="Back to welcome screen"
+            hitSlop={8}
+            className="min-h-11 flex-row items-center gap-1.5 self-start pr-2"
+          >
+            <ChevronLeft size={24} color={colors.primary} />
+            <StyledText className="text-base font-semibold text-foreground">Back</StyledText>
+          </StyledPressable>
+        </StyledView>
+
         <StyledView className="flex-1 justify-center py-6">
           <StyledView className="items-center">
             <StyledImage
@@ -162,7 +198,32 @@ export default function LoginScreen() {
               />
             </FormField>
 
-            <StyledView className="items-end -mt-1">
+            <StyledView className="-mt-1 flex-row items-center justify-between gap-3">
+              <StyledPressable
+                onPress={() => setRememberMe((value) => !value)}
+                accessibilityRole="checkbox"
+                accessibilityState={{ checked: rememberMe, disabled: isLoading }}
+                accessibilityLabel="Remember me"
+                disabled={isLoading}
+                hitSlop={8}
+                className="min-h-11 flex-row items-center gap-2.5 pr-2"
+              >
+                <StyledView
+                  className={`h-[22px] w-[22px] items-center justify-center rounded-md border ${
+                    rememberMe
+                      ? 'border-primary bg-primary'
+                      : 'border-border bg-background'
+                  }`}
+                >
+                  {rememberMe ? (
+                    <Check size={15} color={colors.white} strokeWidth={3} />
+                  ) : null}
+                </StyledView>
+                <StyledText className="text-[14px] font-medium text-foreground">
+                  Remember me
+                </StyledText>
+              </StyledPressable>
+
               <Link href="/forgot-password" asChild>
                 <StyledPressable
                   accessibilityRole="link"
@@ -188,20 +249,18 @@ export default function LoginScreen() {
               Sign in
             </Button>
 
-            <StyledView className="flex-row items-center justify-center gap-1.5 pt-1">
-              <Muted className="text-[14px]">Don’t have an account?</Muted>
-              <Link href="/register" asChild>
-                <StyledPressable
-                  accessibilityRole="link"
-                  accessibilityLabel="Create an account"
-                  hitSlop={8}
-                  className="min-h-11 justify-center px-1"
-                >
-                  <StyledText className="text-[14px] font-semibold text-primary">
-                    Sign up
-                  </StyledText>
-                </StyledPressable>
-              </Link>
+            <StyledView className="items-center gap-2.5 pt-1">
+              <Muted className="text-center text-[14px]">Don’t have an account?</Muted>
+              <Button
+                size="lg"
+                variant="outline"
+                disabled={isLoading}
+                onPress={() => router.push('/register')}
+                className="w-full"
+                accessibilityLabel="Sign up"
+              >
+                Sign up
+              </Button>
             </StyledView>
           </StyledView>
         </StyledView>

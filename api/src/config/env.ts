@@ -36,7 +36,7 @@ export const env = {
   paddleOcrPython: (process.env.PADDLEOCR_PYTHON || '/home/wren-montero-javier/venvs/gateguard-ocr/bin/python').trim(),
   paddleOcrScript: (process.env.PADDLEOCR_SCRIPT || '').trim(),
   paddleOcrTimeoutMs: Math.max(2000, num('PADDLEOCR_TIMEOUT_MS', 30000)),
-  paddleOcrCropPadding: Math.min(0.5, Math.max(0, num('PADDLEOCR_CROP_PADDING', 0.15))),
+  paddleOcrCropPadding: Math.min(0.75, Math.max(0, num('PADDLEOCR_CROP_PADDING', 0.5))),
   confidenceThreshold: Math.min(1, Math.max(0, num('DETECTION_CONFIDENCE_THRESHOLD', 0.6))),
   duplicateWindowSeconds: Math.max(1, num('DETECTION_DUPLICATE_WINDOW_SECONDS', 15)),
   cameraFrameSampleMs: Math.max(500, num('CAMERA_FRAME_SAMPLE_MS', 1500)),

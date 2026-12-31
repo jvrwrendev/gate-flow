@@ -12,8 +12,26 @@ import { evaluateGateAction, applyGateAction, setGateSafety, listGateEvents } fr
 import { startCameraPolling } from './services/camera/CameraPollingService.ts';
 import { hasSupabaseDetectionsConfig } from './services/supabase.ts';
 import { submitRegistration, RegistrationError } from './services/registration/RegistrationService.ts';
+import { recognizeVehiclePlate, PlateRecognitionError } from './services/registration/PlateRecognitionService.ts';
+import { warmYolo11PlateDetector, shutdownYolo11PlateDetector } from './services/inference/Yolo11PlateDetectionService.ts';
+import { warmPaddleOcr, shutdownPaddleOcr } from './services/ocr/PaddleOcrService.ts';
 
 assertRoboflowStartupConfig();
+
+function shutdownWorkers(): void {
+  shutdownYolo11PlateDetector();
+  shutdownPaddleOcr();
+}
+
+process.once('SIGINT', () => {
+  shutdownWorkers();
+  process.exit(0);
+});
+process.once('SIGTERM', () => {
+  shutdownWorkers();
+  process.exit(0);
+});
+process.once('exit', shutdownWorkers);
 
 const API_ACCESS_TOKEN = process.env.API_ACCESS_TOKEN || '';
 
@@ -29,6 +47,9 @@ async function start() {
   server.listen(env.port, () => {
     console.log(`[api] listening on http://localhost:${env.port}`);
     console.log(`[api] provider=${env.aiProvider} model=${env.roboflowModelId}/${env.roboflowModelVersion}`);
+    // Warm the local plate-recognition models once so live camera scans are responsive.
+    warmYolo11PlateDetector();
+    warmPaddleOcr();
     // AI testing mode: do not auto-poll cameras to avoid unnecessary API calls.
     // startCameraPolling();
   });
@@ -123,6 +144,30 @@ async function handler(req: http.IncomingMessage, res: http.ServerResponse) {
         }
         if (err instanceof Error && err.message === 'Invalid JSON body') {
           return sendJson(res, 400, { error: 'Invalid request body.' });
+        }
+        throw err;
+      }
+    }
+
+    // Mobile vehicle registration plate scan: detect the plate, crop it, and OCR it with the
+    // existing YOLO11 + PaddleOCR pipeline. Nothing is persisted until the resident confirms.
+    if (method === 'POST' && pathname === '/api/vehicles/recognize-plate') {
+      try {
+        const body = await readJsonBody<{ imageBase64?: unknown; mimeType?: unknown; scanMode?: unknown }>(req, 15 * 1024 * 1024);
+        const result = await recognizeVehiclePlate({
+          imageBase64: body.imageBase64,
+          scanMode: body.scanMode === true,
+        });
+        return sendJson(res, 200, result);
+      } catch (err) {
+        if (err instanceof PlateRecognitionError) {
+          return sendJson(res, err.status, { success: false, error: err.message });
+        }
+        if (err instanceof Error && err.message === 'Payload too large') {
+          return sendJson(res, 413, { success: false, error: 'Vehicle photo is too large. Please use a smaller photo.' });
+        }
+        if (err instanceof Error && err.message === 'Invalid JSON body') {
+          return sendJson(res, 400, { success: false, error: 'Invalid request body.' });
         }
         throw err;
       }

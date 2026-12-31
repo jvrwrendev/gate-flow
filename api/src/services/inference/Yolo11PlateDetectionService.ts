@@ -1,9 +1,9 @@
-import { spawn } from 'node:child_process';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { env } from '../../config/env.ts';
+import { PythonJsonWorker } from '../python/PythonJsonWorker.ts';
 
 export type YoloPlateDetection = {
   x: number;
@@ -28,16 +28,7 @@ export type YoloPlateDetectionResult = {
   error?: string;
 };
 
-type PythonRun = {
-  code: number | null;
-  stdout: string;
-  stderr: string;
-  timedOut: boolean;
-  spawnError?: string;
-};
-
 const defaultScriptPath = join(dirname(fileURLToPath(import.meta.url)), 'yolo_plate_detect.py');
-const MAX_OUTPUT_CHARS = 1_000_000;
 
 function clamp01(value: number): number {
   return Math.max(0, Math.min(1, value));
@@ -60,74 +51,34 @@ function resolveModelPath(): string {
   return resolve(process.cwd(), configured);
 }
 
-function parseJsonFromOutput(stdout: string, stderr: string): any | null {
-  const sources = [stdout, stderr].filter(Boolean);
-  for (const source of sources) {
-    const lines = source.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
-    for (let i = lines.length - 1; i >= 0; i--) {
-      const line = lines[i];
-      if (line.startsWith('{') && line.endsWith('}')) {
-        try {
-          const parsed = JSON.parse(line);
-          if (parsed && typeof parsed === 'object' && 'success' in parsed) return parsed;
-        } catch { /* keep scanning */ }
-      }
-    }
-  }
-  for (const source of sources) {
-    const start = source.indexOf('{');
-    const end = source.lastIndexOf('}');
-    if (start >= 0 && end > start) {
-      try {
-        const parsed = JSON.parse(source.slice(start, end + 1));
-        if (parsed && typeof parsed === 'object' && 'success' in parsed) return parsed;
-      } catch { /* keep scanning */ }
-    }
-  }
-  return null;
+let worker: { instance: PythonJsonWorker; modelPath: string } | null = null;
+
+function getWorker(modelPath: string): PythonJsonWorker {
+  if (worker && worker.modelPath === modelPath) return worker.instance;
+  if (worker) worker.instance.close();
+  const instance = new PythonJsonWorker(
+    'YOLO11',
+    env.yoloPython,
+    defaultScriptPath,
+    ['--server', modelPath],
+    env.yoloTimeoutMs,
+  );
+  worker = { instance, modelPath };
+  return instance;
 }
 
-function runPython(args: string[]): Promise<PythonRun> {
-  return new Promise((resolvePromise) => {
-    const child = spawn(env.yoloPython, [defaultScriptPath, ...args], {
-      stdio: ['ignore', 'pipe', 'pipe'],
-      env: { ...process.env, PYTHONIOENCODING: 'utf-8' },
-    });
+export function warmYolo11PlateDetector(): void {
+  try {
+    getWorker(resolveModelPath()).warm();
+  } catch (error) {
+    console.warn('[plate-recognition] unable to prewarm YOLO11:', error);
+  }
+}
 
-    let stdout = '';
-    let stderr = '';
-    let timedOut = false;
-    let settled = false;
-
-    const append = (target: 'stdout' | 'stderr', chunk: unknown) => {
-      const text = String(chunk ?? '');
-      if (target === 'stdout') {
-        if (stdout.length < MAX_OUTPUT_CHARS) stdout += text.slice(0, MAX_OUTPUT_CHARS - stdout.length);
-      } else if (stderr.length < MAX_OUTPUT_CHARS) {
-        stderr += text.slice(0, MAX_OUTPUT_CHARS - stderr.length);
-      }
-    };
-
-    const timer = setTimeout(() => {
-      timedOut = true;
-      try { child.kill('SIGKILL'); } catch { /* already exited */ }
-    }, env.yoloTimeoutMs);
-
-    child.stdout.on('data', chunk => append('stdout', chunk));
-    child.stderr.on('data', chunk => append('stderr', chunk));
-    child.on('error', (error) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      resolvePromise({ code: null, stdout, stderr, timedOut, spawnError: error.message });
-    });
-    child.on('close', (code) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      resolvePromise({ code, stdout, stderr, timedOut });
-    });
-  });
+export function shutdownYolo11PlateDetector(): void {
+  if (!worker) return;
+  worker.instance.close();
+  worker = null;
 }
 
 export async function detectLicensePlatesWithYolo11(input: {
@@ -148,17 +99,19 @@ export async function detectLicensePlatesWithYolo11(input: {
     const imagePath = join(tempDir, `frame${extensionForMime(input.mimeType)}`);
     await writeFile(imagePath, imageBuffer);
 
-    const run = await runPython([imagePath, modelPath, String(confidence)]);
-    if (run.spawnError) return { success: false, detections: [], modelPath, imageWidth: 0, imageHeight: 0, error: `YOLO11 process failed: ${run.spawnError}` };
-    if (run.timedOut) return { success: false, detections: [], modelPath, imageWidth: 0, imageHeight: 0, error: `YOLO11 timed out after ${env.yoloTimeoutMs}ms` };
-
-    const parsed = parseJsonFromOutput(run.stdout, run.stderr);
-    if (!parsed) {
-      const detail = (run.stderr || run.stdout).trim().split(/\r?\n/).filter(Boolean).slice(-1)[0] || `exit code ${run.code}`;
-      return { success: false, detections: [], modelPath, imageWidth: 0, imageHeight: 0, error: `YOLO11 returned no JSON result (${detail})` };
-    }
-    if (parsed.success === false) {
-      return { success: false, detections: [], modelPath, imageWidth: 0, imageHeight: 0, error: String(parsed.error || 'YOLO11 detection failed') };
+    const parsed = await getWorker(modelPath).run(
+      { imagePath, confidence },
+      env.yoloTimeoutMs,
+    );
+    if (!parsed || parsed.success === false) {
+      return {
+        success: false,
+        detections: [],
+        modelPath,
+        imageWidth: 0,
+        imageHeight: 0,
+        error: String(parsed?.error || 'YOLO11 detection failed'),
+      };
     }
 
     const detections: YoloPlateDetection[] = Array.isArray(parsed.detections)

@@ -19,6 +19,8 @@ interface ImageUploadFieldProps {
   removeLabel?: string;
   aspect?: [number, number];
   variant?: 'default' | 'avatar';
+  /** Optional custom camera flow (e.g. the real-time plate scanner). */
+  onTakePhoto?: () => void;
 }
 
 const ALLOWED_EXTENSIONS = ['jpg', 'jpeg', 'png'];
@@ -46,8 +48,17 @@ export function ImageUploadField({
   removeLabel = 'Remove',
   aspect = [4, 3],
   variant = 'default',
+  onTakePhoto,
 }: ImageUploadFieldProps) {
   const [busy, setBusy] = useState(false);
+
+  const openCamera = () => {
+    if (onTakePhoto) {
+      onTakePhoto();
+      return;
+    }
+    void handlePick('camera');
+  };
 
   const handlePick = async (source: 'library' | 'camera') => {
     setBusy(true);
@@ -118,7 +129,7 @@ export function ImageUploadField({
               <StyledText className="text-center text-[14px] leading-5 text-muted-foreground">{helperText}</StyledText>
             ) : null}
             <StyledView className="mt-1 flex-row gap-3">
-              <Button variant="outline" className="flex-1" onPress={() => handlePick('camera')} disabled={busy}>
+              <Button variant="outline" className="flex-1" onPress={openCamera} disabled={busy}>
                 <Camera size={18} color="#0B2348" />
                 <StyledText className="ml-2 text-[15px] font-medium text-foreground">{cameraLabel}</StyledText>
               </Button>
@@ -153,13 +164,19 @@ export function ImageUploadField({
         <StyledView className="overflow-hidden rounded-xl border border-border bg-muted/20">
           <Image source={{ uri: value }} style={{ width: '100%', height: 190 }} resizeMode="cover" />
           <StyledView className="flex-row gap-2 border-t border-border p-3">
-            <Button variant="outline" size="sm" className="flex-1" onPress={() => handlePick('library')} disabled={busy}>
-              <Upload size={16} color="#0B2348" />
-              <StyledText className="ml-2 text-[15px] font-medium text-foreground">Replace</StyledText>
+            <Button variant="outline" size="sm" className="flex-1 px-2" onPress={openCamera} disabled={busy}>
+              <Camera size={16} color="#0B2348" />
+              <StyledText className="ml-1.5 text-[14px] font-medium text-foreground">
+                {onTakePhoto ? 'Retake' : 'Replace'}
+              </StyledText>
             </Button>
-            <Button variant="outline" size="sm" className="flex-1" onPress={() => onChange(undefined)} disabled={busy}>
+            <Button variant="outline" size="sm" className="flex-1 px-2" onPress={() => handlePick('library')} disabled={busy}>
+              <Upload size={16} color="#0B2348" />
+              <StyledText className="ml-1.5 text-[14px] font-medium text-foreground">Upload</StyledText>
+            </Button>
+            <Button variant="outline" size="sm" className="flex-1 px-2" onPress={() => onChange(undefined)} disabled={busy}>
               <Trash2 size={16} color="#dc2626" />
-              <StyledText className="ml-2 text-[15px] font-medium text-destructive">{removeLabel}</StyledText>
+              <StyledText className="ml-1.5 text-[14px] font-medium text-destructive">Remove</StyledText>
             </Button>
           </StyledView>
         </StyledView>
@@ -175,7 +192,7 @@ export function ImageUploadField({
             </StyledText>
           </StyledView>
           <StyledView className={cn('mt-4 gap-3', Platform.OS === 'web' ? '' : 'flex-row')}>
-            <Button variant="outline" className="flex-1" onPress={() => handlePick('camera')} disabled={busy}>
+            <Button variant="outline" className="flex-1" onPress={openCamera} disabled={busy}>
               <Camera size={18} color="#0B2348" />
               <StyledText className="ml-2 text-[15px] font-medium text-foreground">{cameraLabel}</StyledText>
             </Button>

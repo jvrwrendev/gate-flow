@@ -1,9 +1,9 @@
-import { spawn } from 'node:child_process';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { env } from '../../config/env.ts';
+import { PythonJsonWorker } from '../python/PythonJsonWorker.ts';
 
 export type PaddlePlateBox = {
   x: number;
@@ -14,12 +14,19 @@ export type PaddlePlateBox = {
   label?: string;
 };
 
+export type PaddleOcrItem = {
+  text: string;
+  score: number;
+  box: { x: number; y: number; width: number; height: number } | null;
+};
+
 export type PaddleOcrRecognition = {
   success: boolean;
   plateNumber: string | null;
   confidence: number | null;
   texts: string[];
   scores: number[];
+  items: PaddleOcrItem[];
   box: PaddlePlateBox | null;
   cropBase64?: string | null;
   cropMimeType?: string | null;
@@ -32,16 +39,7 @@ export type PaddleOcrBatchResult = {
   errors: string[];
 };
 
-type PythonRun = {
-  code: number | null;
-  stdout: string;
-  stderr: string;
-  timedOut: boolean;
-  spawnError?: string;
-};
-
 const defaultScriptPath = join(dirname(fileURLToPath(import.meta.url)), 'paddle_ocr.py');
-const MAX_OUTPUT_CHARS = 1_000_000;
 
 function clamp01(value: number): number {
   return Math.max(0, Math.min(1, value));
@@ -63,74 +61,56 @@ function scriptPath(): string {
   return env.paddleOcrScript ? resolve(env.paddleOcrScript) : defaultScriptPath;
 }
 
-function parseJsonFromOutput(stdout: string, stderr: string): any | null {
-  const sources = [stdout, stderr].filter(Boolean);
-  for (const source of sources) {
-    const lines = source.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
-    for (let i = lines.length - 1; i >= 0; i--) {
-      const line = lines[i];
-      if ((line.startsWith('{') && line.endsWith('}')) || (line.startsWith('[') && line.endsWith(']'))) {
-        try {
-          const parsed = JSON.parse(line);
-          if (parsed && typeof parsed === 'object' && 'success' in parsed) return parsed;
-        } catch { /* keep scanning */ }
-      }
-    }
-  }
-  for (const source of sources) {
-    const start = source.indexOf('{');
-    const end = source.lastIndexOf('}');
-    if (start >= 0 && end > start) {
-      try {
-        const parsed = JSON.parse(source.slice(start, end + 1));
-        if (parsed && typeof parsed === 'object' && 'success' in parsed) return parsed;
-      } catch { /* keep scanning */ }
-    }
-  }
-  return null;
+let worker: { instance: PythonJsonWorker; script: string } | null = null;
+
+function getWorker(): PythonJsonWorker {
+  const script = scriptPath();
+  if (worker && worker.script === script) return worker.instance;
+  if (worker) worker.instance.close();
+  const instance = new PythonJsonWorker(
+    'PaddleOCR',
+    env.paddleOcrPython,
+    script,
+    ['--server'],
+    env.paddleOcrTimeoutMs,
+  );
+  worker = { instance, script };
+  return instance;
 }
 
-function runPython(script: string, imagePath: string, args: string[]): Promise<PythonRun> {
-  return new Promise((resolvePromise) => {
-    const child = spawn(env.paddleOcrPython, [script, imagePath, ...args], {
-      stdio: ['ignore', 'pipe', 'pipe'],
-      env: { ...process.env, PYTHONIOENCODING: 'utf-8' },
-    });
+export function warmPaddleOcr(): void {
+  try {
+    getWorker().warm();
+  } catch (error) {
+    console.warn('[plate-recognition] unable to prewarm PaddleOCR:', error);
+  }
+}
 
-    let stdout = '';
-    let stderr = '';
-    let timedOut = false;
-    let settled = false;
+export function shutdownPaddleOcr(): void {
+  if (!worker) return;
+  worker.instance.close();
+  worker = null;
+}
 
-    const append = (target: 'stdout' | 'stderr', chunk: unknown) => {
-      const text = String(chunk ?? '');
-      if (target === 'stdout') {
-        if (stdout.length < MAX_OUTPUT_CHARS) stdout += text.slice(0, MAX_OUTPUT_CHARS - stdout.length);
-      } else if (stderr.length < MAX_OUTPUT_CHARS) {
-        stderr += text.slice(0, MAX_OUTPUT_CHARS - stderr.length);
-      }
-    };
-
-    const timer = setTimeout(() => {
-      timedOut = true;
-      try { child.kill('SIGKILL'); } catch { /* already exited */ }
-    }, env.paddleOcrTimeoutMs);
-
-    child.stdout.on('data', chunk => append('stdout', chunk));
-    child.stderr.on('data', chunk => append('stderr', chunk));
-    child.on('error', (error) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      resolvePromise({ code: null, stdout, stderr, timedOut, spawnError: error.message });
-    });
-    child.on('close', (code) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      resolvePromise({ code, stdout, stderr, timedOut });
-    });
-  });
+function parseItems(parsed: any): PaddleOcrItem[] {
+  if (!Array.isArray(parsed?.items)) return [];
+  return parsed.items
+    .map((item: any): PaddleOcrItem | null => {
+      const text = String(item?.text ?? '').trim();
+      if (!text) return null;
+      const score = Number.isFinite(Number(item?.score)) ? clamp01(Number(item.score)) : 0;
+      const rawBox = item?.box;
+      const box = rawBox && typeof rawBox === 'object'
+        ? {
+          x: Number(rawBox.x) || 0,
+          y: Number(rawBox.y) || 0,
+          width: Math.max(0, Number(rawBox.width) || 0),
+          height: Math.max(0, Number(rawBox.height) || 0),
+        }
+        : null;
+      return { text, score, box };
+    })
+    .filter((item: PaddleOcrItem | null): item is PaddleOcrItem => Boolean(item));
 }
 
 function normalizeRecognition(parsed: any, box: PaddlePlateBox | null): PaddleOcrRecognition {
@@ -143,6 +123,7 @@ function normalizeRecognition(parsed: any, box: PaddlePlateBox | null): PaddleOc
       return Number.isFinite(number) ? clamp01(number) : 0;
     })
     : [];
+  const items = parseItems(parsed);
 
   const pairs: Array<{ text: string; confidence: number }> = texts
     .map((text: string, index: number) => ({ text, confidence: scores[index] ?? 0 }))
@@ -158,6 +139,7 @@ function normalizeRecognition(parsed: any, box: PaddlePlateBox | null): PaddleOc
     confidence: best ? clamp01(best.confidence) : null,
     texts,
     scores,
+    items,
     box,
     cropBase64,
     cropMimeType,
@@ -171,6 +153,7 @@ function failure(error: string, box: PaddlePlateBox | null): PaddleOcrRecognitio
     confidence: null,
     texts: [],
     scores: [],
+    items: [],
     box,
     error,
   };
@@ -180,6 +163,8 @@ export async function recognizePlateWithPaddleOcr(input: {
   imageBuffer: Buffer;
   mimeType?: string;
   box?: PaddlePlateBox | null;
+  /** Return the cropped plate preview. Disable for lightweight live-scanning frames. */
+  includeCrop?: boolean;
 }): Promise<PaddleOcrRecognition> {
   const box = input.box ?? null;
   if (!Buffer.isBuffer(input.imageBuffer) || input.imageBuffer.length === 0) {
@@ -193,36 +178,26 @@ export async function recognizePlateWithPaddleOcr(input: {
     const imagePath = join(tempDir, `plate${ext}`);
     await writeFile(imagePath, input.imageBuffer);
 
-    const args: string[] = [];
+    const payload: Record<string, unknown> = {
+      imagePath,
+      padding: env.paddleOcrCropPadding,
+    };
     if (box && Number.isFinite(box.x) && Number.isFinite(box.y) && Number.isFinite(box.width) && Number.isFinite(box.height)) {
-      args.push(
-        '--crop',
-        String(box.x),
-        String(box.y),
-        String(box.width),
-        String(box.height),
-        '--padding',
-        String(env.paddleOcrCropPadding),
-      );
+      payload.box = [box.x, box.y, box.width, box.height];
     }
 
-    const run = await runPython(scriptPath(), imagePath, args);
-    if (run.spawnError) return failure(`PaddleOCR process failed: ${run.spawnError}`, box);
-    if (run.timedOut) return failure(`PaddleOCR timed out after ${env.paddleOcrTimeoutMs}ms`, box);
-
-    const parsed = parseJsonFromOutput(run.stdout, run.stderr);
-    if (!parsed) {
-      const detail = (run.stderr || run.stdout).trim().split(/\r?\n/).filter(Boolean).slice(-1)[0] || `exit code ${run.code}`;
-      return failure(`PaddleOCR returned no JSON result (${detail})`, box);
-    }
+    const parsed = await getWorker().run(payload, env.paddleOcrTimeoutMs);
+    if (!parsed) return failure('PaddleOCR returned no JSON result', box);
     if (parsed.success === false) {
       return failure(`PaddleOCR failed: ${parsed.error || 'unknown error'}`, box);
     }
-    if (run.code !== 0 && !Array.isArray(parsed.texts)) {
-      return failure(`PaddleOCR exited with code ${run.code}`, box);
-    }
 
-    return normalizeRecognition(parsed, box);
+    const recognition = normalizeRecognition(parsed, box);
+    if (input.includeCrop === false) {
+      recognition.cropBase64 = null;
+      recognition.cropMimeType = null;
+    }
+    return recognition;
   } catch (error: any) {
     return failure(`PaddleOCR error: ${error?.message || 'unknown error'}`, box);
   } finally {
@@ -236,13 +211,19 @@ export async function recognizePlatesWithPaddleOcr(input: {
   imageBase64: string;
   mimeType?: string;
   boxes: PaddlePlateBox[];
+  includeCrop?: boolean;
 }): Promise<PaddleOcrBatchResult> {
   const imageBuffer = base64ToBuffer(input.imageBase64);
   const recognitions: PaddleOcrRecognition[] = [];
   const errors: string[] = [];
 
   for (const box of input.boxes) {
-    const recognition = await recognizePlateWithPaddleOcr({ imageBuffer, mimeType: input.mimeType, box });
+    const recognition = await recognizePlateWithPaddleOcr({
+      imageBuffer,
+      mimeType: input.mimeType,
+      box,
+      includeCrop: input.includeCrop,
+    });
     recognitions.push(recognition);
     if (recognition.error) errors.push(recognition.error);
   }

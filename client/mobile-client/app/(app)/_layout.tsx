@@ -17,7 +17,7 @@ export default function AppLayout() {
 
     const inAuthGroup = segments[0] === '(auth)';
     if (!isAuthenticated && !inAuthGroup) {
-      router.replace('/login');
+      router.replace('/welcome');
     } else if (isAuthenticated && inAuthGroup) {
       router.replace('/');
     }
