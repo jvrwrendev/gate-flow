@@ -123,7 +123,7 @@ export default function DashboardScreen() {
               ) : null}
             </StyledPressable>
             <StyledPressable onPress={() => router.push('/profile')} accessibilityRole="button">
-              <Avatar name={user?.name ?? 'User'} />
+              <Avatar name={user?.name ?? 'User'} uri={user?.avatarUrl} />
             </StyledPressable>
           </StyledView>
         </StyledView>

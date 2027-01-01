@@ -19,9 +19,24 @@ export interface User {
   phone: string;
   avatarUrl?: string;
   unit?: string;
+  gender?: Gender;
+  idType?: IdType;
+  idFrontImageUrl?: string;
+  idBackImageUrl?: string;
+  verificationStatus?: 'pending' | 'approved' | 'rejected' | 'suspended';
+  rejectionReason?: string;
   role: MobileRole;
   notificationPrefs: NotificationPreferences;
 }
+
+export type UpdateUserPayload = {
+  name?: string;
+  phone?: string;
+  gender?: Gender;
+  unit?: string;
+  profileImageUri?: string;
+  notificationPrefs?: NotificationPreferences;
+};
 
 export interface NotificationPreferences {
   approvals: boolean;

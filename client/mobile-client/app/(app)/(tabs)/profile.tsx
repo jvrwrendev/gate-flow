@@ -42,7 +42,7 @@ export default function ProfileScreen() {
         <ScreenHeader title="Profile & Settings" subtitle="Manage your account and preferences" />
 
         <Card className="flex-row items-center gap-4 p-4">
-          <Avatar name={user?.name ?? 'User'} size="lg" />
+          <Avatar name={user?.name ?? 'User'} uri={user?.avatarUrl} size="lg" />
           <StyledView className="flex-1">
             <StyledText className="text-lg font-semibold text-foreground">
               {user?.name}

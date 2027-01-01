@@ -1,21 +1,59 @@
 import { useState } from 'react';
+import { Image } from 'react-native';
 import { useForm, Controller } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
+import { Check, IdCard, ShieldCheck } from 'lucide-react-native';
 import { StyledView, StyledText } from '@/src/components/ui/core';
 import { Button } from '@/src/components/ui/button';
 import { Input } from '@/src/components/ui/input';
+import { Select } from '@/src/components/ui/select';
 import { FormField } from '@/src/components/layout/form-field';
 import { Screen } from '@/src/components/layout/screen';
 import { BottomActionBar } from '@/src/components/layout/bottom-action-bar';
 import { ScreenHeader } from '@/src/components/layout/screen-header';
+import { ImageUploadField } from '@/src/components/shared/image-upload-field';
 import { useAuth } from '@/src/context/AuthContext';
-import { Check } from 'lucide-react-native';
+
+const GENDER_OPTIONS = [
+  { label: 'Male', value: 'Male' },
+  { label: 'Female', value: 'Female' },
+  { label: 'Other', value: 'Other' },
+  { label: 'Prefer not to say', value: 'Prefer not to say' },
+] as const;
+
+function normalizePhMobileInput(text: string) {
+  let digits = text.replace(/\D/g, '');
+  if (digits.startsWith('63')) digits = digits.slice(2);
+  if (digits.startsWith('0')) digits = digits.slice(1);
+  return digits.slice(0, 10);
+}
+
+function toLocalPhone(phone?: string) {
+  return normalizePhMobileInput(phone ?? '');
+}
+
+function formatIdType(value?: string) {
+  if (value === 'national_id') return 'National ID';
+  if (value === 'drivers_license') return "Driver's License";
+  if (value === 'other_valid_id') return 'Other Valid ID';
+  return '—';
+}
 
 const schema = z.object({
-  name: z.string().min(2, 'Name is required.'),
-  phone: z.string().min(7, 'Please enter a valid phone number.'),
+  name: z.string().trim().min(2, 'Name is required.'),
+  phone: z
+    .string()
+    .transform((v) => normalizePhMobileInput(v))
+    .refine(
+      (v) => /^9\d{9}$/.test(v),
+      'Enter a valid PH mobile number (10 digits starting with 9).'
+    ),
+  gender: z.enum(['Male', 'Female', 'Other', 'Prefer not to say'], {
+    error: 'Please select a gender.',
+  }),
   unit: z.string().optional(),
+  profileImageUri: z.string().optional(),
 });
 
 type FormData = z.infer<typeof schema>;
@@ -23,6 +61,7 @@ type FormData = z.infer<typeof schema>;
 export default function PersonalInfoScreen() {
   const { user, updateUser } = useAuth();
   const [saved, setSaved] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   const {
     control,
@@ -32,16 +71,31 @@ export default function PersonalInfoScreen() {
     resolver: zodResolver(schema),
     defaultValues: {
       name: user?.name ?? '',
-      phone: user?.phone ?? '',
+      phone: toLocalPhone(user?.phone),
+      gender: (user?.gender ?? undefined) as FormData['gender'],
       unit: user?.unit ?? '',
+      profileImageUri: user?.avatarUrl ?? '',
     },
   });
 
   const onSubmit = async (data: FormData) => {
     setSaved(false);
-    await updateUser(data);
-    setSaved(true);
+    setSaveError(null);
+    try {
+      await updateUser({
+        name: data.name.trim(),
+        phone: `+63${data.phone}`,
+        gender: data.gender,
+        unit: data.unit?.trim() ?? '',
+        profileImageUri: data.profileImageUri ?? '',
+      });
+      setSaved(true);
+    } catch (error) {
+      setSaveError(error instanceof Error ? error.message : 'Unable to save your changes.');
+    }
   };
+
+  const hasIdentityInfo = Boolean(user?.idType || user?.idFrontImageUrl || user?.idBackImageUrl);
 
   return (
     <Screen
@@ -58,22 +112,91 @@ export default function PersonalInfoScreen() {
       <StyledView className="gap-5 px-5 pt-4">
         <ScreenHeader
           title="Personal information"
-          subtitle="View and update your profile details"
+          subtitle="Your registration details and account profile"
           showBack
         />
 
         <StyledView className="gap-5">
+          <Controller
+            control={control}
+            name="profileImageUri"
+            render={({ field: { onChange, value } }) => (
+              <ImageUploadField
+                label="Profile photo"
+                title="Profile photo"
+                helperText="This is the photo saved during registration."
+                value={value || undefined}
+                onChange={(uri) => {
+                  setSaved(false);
+                  onChange(uri ?? '');
+                }}
+                variant="avatar"
+                aspect={[1, 1]}
+                cameraLabel="Take photo"
+                galleryLabel="Upload from gallery"
+              />
+            )}
+          />
+
           <FormField label="Email">
-            <Input value={user?.email ?? ''} editable={false} className="bg-muted/30 text-muted-foreground" />
+            <Input
+              value={user?.email ?? ''}
+              editable={false}
+              className="bg-muted/30 text-muted-foreground"
+            />
           </FormField>
 
           <FormField label="Full name" error={errors.name?.message}>
             <ControlledInput control={control} name="name" invalid={!!errors.name} />
           </FormField>
 
-          <FormField label="Phone" error={errors.phone?.message}>
-            <ControlledInput control={control} name="phone" keyboardType="phone-pad" invalid={!!errors.phone} />
+          <FormField label="Phone number" error={errors.phone?.message}>
+            <Controller
+              control={control}
+              name="phone"
+              render={({ field: { onChange, onBlur, value } }) => (
+                <StyledView
+                  className={`flex-row items-center rounded-xl border bg-background ${
+                    errors.phone ? 'border-destructive' : 'border-input'
+                  }`}
+                >
+                  <StyledView className="h-14 flex-row items-center gap-2 border-r border-border px-4">
+                    <StyledText className="text-[20px]">🇵🇭</StyledText>
+                    <StyledText className="text-base font-medium text-foreground">+63</StyledText>
+                  </StyledView>
+                  <StyledView className="flex-1">
+                    <Input
+                      value={value ?? ''}
+                      onChangeText={(text) => onChange(normalizePhMobileInput(text))}
+                      onBlur={onBlur}
+                      placeholder="912 345 6789"
+                      keyboardType="phone-pad"
+                      textContentType="telephoneNumber"
+                      autoComplete="tel"
+                      invalid={!!errors.phone}
+                      className="border-0"
+                      containerClassName="border-0"
+                    />
+                  </StyledView>
+                </StyledView>
+              )}
+            />
           </FormField>
+
+          <Controller
+            control={control}
+            name="gender"
+            render={({ field: { onChange, value } }) => (
+              <Select
+                label="Gender"
+                placeholder="Select gender"
+                value={value}
+                options={[...GENDER_OPTIONS]}
+                onChange={onChange}
+                error={errors.gender?.message}
+              />
+            )}
+          />
 
           <FormField label="Unit (optional)" error={errors.unit?.message}>
             <ControlledInput control={control} name="unit" invalid={!!errors.unit} />
@@ -85,9 +208,64 @@ export default function PersonalInfoScreen() {
               <StyledText className="text-sm font-medium text-foreground">Saved successfully</StyledText>
             </StyledView>
           ) : null}
+
+          {saveError ? (
+            <StyledText className="rounded-xl border border-destructive/20 bg-destructive/5 px-4 py-3 text-sm text-destructive">
+              {saveError}
+            </StyledText>
+          ) : null}
+        </StyledView>
+
+        <StyledView className="gap-3">
+          <StyledView className="flex-row items-center gap-2">
+            <ShieldCheck size={18} color="#087FE8" />
+            <StyledText className="text-base font-semibold text-foreground">Identity verification</StyledText>
+          </StyledView>
+
+          {hasIdentityInfo ? (
+            <StyledView className="gap-4 rounded-2xl border border-border bg-white p-4">
+              <StyledView className="flex-row items-center gap-3 rounded-xl bg-slate-50 px-3.5 py-3">
+                <IdCard size={19} color="#475569" />
+                <StyledView className="flex-1">
+                  <StyledText className="text-[12px] font-medium uppercase tracking-wide text-muted-foreground">
+                    Valid ID type
+                  </StyledText>
+                  <StyledText className="mt-0.5 text-[15px] font-semibold text-foreground">
+                    {formatIdType(user?.idType)}
+                  </StyledText>
+                </StyledView>
+              </StyledView>
+
+              <IdentityImage label="Valid ID front" uri={user?.idFrontImageUrl} />
+              <IdentityImage label="Valid ID back" uri={user?.idBackImageUrl} />
+            </StyledView>
+          ) : (
+            <StyledView className="rounded-2xl border border-dashed border-border bg-muted/20 px-4 py-5">
+              <StyledText className="text-center text-sm leading-5 text-muted-foreground">
+                No identity verification records were found for this account.
+              </StyledText>
+            </StyledView>
+          )}
         </StyledView>
       </StyledView>
     </Screen>
+  );
+}
+
+function IdentityImage({ label, uri }: { label: string; uri?: string }) {
+  return (
+    <StyledView className="gap-2">
+      <StyledText className="text-[13px] font-medium text-foreground">{label}</StyledText>
+      {uri ? (
+        <StyledView className="overflow-hidden rounded-xl border border-border bg-slate-50">
+          <Image source={{ uri }} style={{ width: '100%', aspectRatio: 4 / 3 }} resizeMode="cover" />
+        </StyledView>
+      ) : (
+        <StyledView className="items-center justify-center rounded-xl border border-dashed border-border bg-muted/20" style={{ aspectRatio: 4 / 3 }}>
+          <StyledText className="text-[13px] text-muted-foreground">No image available</StyledText>
+        </StyledView>
+      )}
+    </StyledView>
   );
 }
 

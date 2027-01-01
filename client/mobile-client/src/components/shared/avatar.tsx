@@ -1,9 +1,11 @@
+import { Image } from 'react-native';
 import { User } from 'lucide-react-native';
 import { StyledView, StyledText } from '@/src/components/ui/core';
 import { cn } from '@/src/lib/utils';
 
 interface AvatarProps {
   name: string;
+  uri?: string;
   size?: 'sm' | 'md' | 'lg';
   className?: string;
 }
@@ -29,7 +31,31 @@ const textMap = {
   lg: 'text-2xl',
 };
 
-export function Avatar({ name, size = 'md', className }: AvatarProps) {
+const sizePixels = {
+  sm: 32,
+  md: 48,
+  lg: 80,
+};
+
+export function Avatar({ name, uri, size = 'md', className }: AvatarProps) {
+  if (uri) {
+    const pixels = sizePixels[size];
+    return (
+      <Image
+        source={{ uri }}
+        style={{
+          width: pixels,
+          height: pixels,
+          borderRadius: pixels / 2,
+          borderWidth: 1,
+          borderColor: '#E2E8F0',
+        }}
+        className={className}
+        resizeMode="cover"
+      />
+    );
+  }
+
   return (
     <StyledView
       className={cn(

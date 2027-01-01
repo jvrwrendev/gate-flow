@@ -1,7 +1,16 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { API_BASE_URL } from './api';
 import { isSupabaseConfigured, requireSupabase } from './supabase';
-import type { AuthSession, LoginPayload, RegisterPayload, RegisterResult, User } from '@/src/types';
+import type {
+  AuthSession,
+  Gender,
+  IdType,
+  LoginPayload,
+  RegisterPayload,
+  RegisterResult,
+  UpdateUserPayload,
+  User,
+} from '@/src/types';
 
 const REMEMBER_ME_KEY = 'gateguard:remember-me';
 
@@ -22,22 +31,13 @@ export async function setRememberMePreference(remember: boolean): Promise<void> 
   }
 }
 
-function makeUser(payload: { id: string; email: string; name: string; phone: string; unit?: string }): User {
-  return {
-    id: payload.id,
-    email: payload.email,
-    name: payload.name,
-    phone: payload.phone,
-    unit: payload.unit,
-    role: 'Mobile User',
-    notificationPrefs: {
-      approvals: true,
-      entryExit: true,
-      security: true,
-      visitorUpdates: true,
-      emailDigest: false,
-    },
-  };
+function normalizePhPhone(value: string): string {
+  const raw = value.replace(/\D/g, '');
+  const local = raw.replace(/^63/, '').replace(/^0/, '');
+  if (!/^9\d{9}$/.test(local)) {
+    throw new Error('Enter a valid PH mobile number (10 digits starting with 9).');
+  }
+  return `+63${local}`;
 }
 
 function friendlyAuthError(message?: string): string {
@@ -102,7 +102,19 @@ type ProfileRow = {
   contact_number: string | null;
   status: string;
   role: string | null;
+  gender?: string | null;
+  unit?: string | null;
   profile_image_path?: string | null;
+};
+
+type RegistrationRow = {
+  gender?: string | null;
+  id_type?: string | null;
+  profile_image_path?: string | null;
+  id_image_path?: string | null;
+  id_back_image_path?: string | null;
+  status?: string | null;
+  rejection_reason?: string | null;
 };
 
 const defaultNotificationPrefs = {
@@ -133,22 +145,46 @@ function friendlyLoginError(message?: string, status?: number): string {
 
 async function fetchOwnProfile(userId: string): Promise<ProfileRow | null> {
   const client = requireSupabase();
+  const selectWithUnit = 'id,email,full_name,contact_number,status,role,gender,unit,profile_image_path';
   const { data, error } = await client
     .from('profiles')
-    .select('id,email,full_name,contact_number,status,role,profile_image_path')
+    .select(selectWithUnit)
     .eq('id', userId)
     .maybeSingle();
+
+  if (error && /unit/i.test(error.message)) {
+    // Keep login working until the personal-info migration is applied.
+    const fallback = await client
+      .from('profiles')
+      .select('id,email,full_name,contact_number,status,role,gender,profile_image_path')
+      .eq('id', userId)
+      .maybeSingle();
+    if (fallback.error) throw new Error(fallback.error.message);
+    return (fallback.data as ProfileRow | null) ?? null;
+  }
+
   if (error) throw new Error(error.message);
   return (data as ProfileRow | null) ?? null;
 }
 
-async function getAvatarUrl(userId: string, path?: string | null): Promise<string | undefined> {
+async function fetchOwnRegistration(userId: string): Promise<RegistrationRow | null> {
+  const client = requireSupabase();
+  const { data, error } = await client
+    .from('registration_requests')
+    .select('gender,id_type,profile_image_path,id_image_path,id_back_image_path,status,rejection_reason')
+    .eq('user_id', userId)
+    .maybeSingle();
+  if (error) return null;
+  return (data as RegistrationRow | null) ?? null;
+}
+
+async function getSignedDocumentUrl(path?: string | null): Promise<string | undefined> {
   if (!path) return undefined;
   try {
     const client = requireSupabase();
     const { data, error } = await client.storage
       .from('registration-documents')
-      .createSignedUrl(path, 60 * 60);
+      .createSignedUrl(path, 60 * 60 * 24);
     if (error || !data?.signedUrl) return undefined;
     return data.signedUrl;
   } catch {
@@ -156,16 +192,82 @@ async function getAvatarUrl(userId: string, path?: string | null): Promise<strin
   }
 }
 
-function buildSessionUser(profile: ProfileRow, avatarUrl?: string): User {
+function buildSessionUser(
+  profile: ProfileRow,
+  registration: RegistrationRow | null,
+  urls: { avatarUrl?: string; idFrontImageUrl?: string; idBackImageUrl?: string }
+): User {
+  const gender = (profile.gender || registration?.gender || undefined) as Gender | undefined;
+  const idType = (registration?.id_type || undefined) as IdType | undefined;
+  const verificationStatus = (
+    registration?.status || (profile.status === 'Active' ? 'approved' : profile.status.toLowerCase())
+  ) as User['verificationStatus'];
   return {
     id: profile.id,
     email: profile.email,
     name: profile.full_name?.trim() || profile.email,
     phone: profile.contact_number?.trim() || '',
-    avatarUrl,
+    avatarUrl: urls.avatarUrl,
+    unit: profile.unit?.trim() || undefined,
+    gender,
+    idType,
+    idFrontImageUrl: urls.idFrontImageUrl,
+    idBackImageUrl: urls.idBackImageUrl,
+    verificationStatus,
+    rejectionReason: registration?.rejection_reason || undefined,
     role: 'Mobile User',
     notificationPrefs: { ...defaultNotificationPrefs },
   };
+}
+
+async function loadSessionUser(profile: ProfileRow): Promise<User> {
+  const registration = await fetchOwnRegistration(profile.id);
+  const profileImagePath = profile.profile_image_path || registration?.profile_image_path;
+  const [avatarUrl, idFrontImageUrl, idBackImageUrl] = await Promise.all([
+    getSignedDocumentUrl(profileImagePath),
+    getSignedDocumentUrl(registration?.id_image_path),
+    getSignedDocumentUrl(registration?.id_back_image_path),
+  ]);
+  return buildSessionUser(profile, registration, { avatarUrl, idFrontImageUrl, idBackImageUrl });
+}
+
+function base64ToUint8Array(base64: string): Uint8Array {
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+  const clean = base64.replace(/[^A-Za-z0-9+/=]/g, '');
+  const padding = clean.endsWith('==') ? 2 : clean.endsWith('=') ? 1 : 0;
+  const bytes = new Uint8Array((clean.length * 3) / 4 - padding);
+  let offset = 0;
+
+  for (let i = 0; i < clean.length; i += 4) {
+    const a = alphabet.indexOf(clean[i]);
+    const b = alphabet.indexOf(clean[i + 1]);
+    const c = clean[i + 2] === '=' ? 0 : alphabet.indexOf(clean[i + 2]);
+    const d = clean[i + 3] === '=' ? 0 : alphabet.indexOf(clean[i + 3]);
+    if (a < 0 || b < 0 || c < 0 || d < 0) continue;
+
+    bytes[offset++] = (a << 2) | (b >> 4);
+    if (clean[i + 2] !== '=') bytes[offset++] = ((b & 15) << 4) | (c >> 2);
+    if (clean[i + 3] !== '=') bytes[offset++] = ((c & 3) << 6) | d;
+  }
+
+  return bytes;
+}
+
+async function uploadProfileImage(userId: string, uri: string): Promise<string> {
+  const dataUrl = await uriToDataUrl(uri);
+  const comma = dataUrl.indexOf(',');
+  const mimeMatch = /^data:([^;]+);base64,/i.exec(dataUrl);
+  const mime = (mimeMatch?.[1] || 'image/jpeg').toLowerCase();
+  const bytes = base64ToUint8Array(dataUrl.slice(comma + 1));
+
+  const ext = mime === 'image/png' ? 'png' : mime === 'image/webp' ? 'webp' : 'jpg';
+  const path = `${userId}/profile-${Date.now()}.${ext}`;
+  const client = requireSupabase();
+  const { error } = await client.storage
+    .from('registration-documents')
+    .upload(path, bytes, { contentType: mime, upsert: true });
+  if (error) throw new Error(`Unable to upload profile image: ${error.message}`);
+  return path;
 }
 
 async function inactiveMessageFor(userId: string, profileStatus: string): Promise<string> {
@@ -219,9 +321,9 @@ export async function restoreSession(): Promise<AuthSession | null> {
     await client.auth.signOut().catch(() => {});
     return null;
   }
-  const avatarUrl = await getAvatarUrl(profile.id, profile.profile_image_path);
+  const user = await loadSessionUser(profile);
   return {
-    user: buildSessionUser(profile, avatarUrl),
+    user,
     token: session.access_token,
   };
 }
@@ -268,7 +370,7 @@ export async function login(payload: LoginPayload): Promise<AuthSession> {
     throw new Error(message);
   }
 
-  const avatarUrl = await getAvatarUrl(profile.id, profile.profile_image_path);
+  const user = await loadSessionUser(profile);
   try {
     await client.rpc('touch_last_login');
   } catch {
@@ -276,7 +378,7 @@ export async function login(payload: LoginPayload): Promise<AuthSession> {
   }
 
   return {
-    user: buildSessionUser(profile, avatarUrl),
+    user,
     token: data.session.access_token,
   };
 }
@@ -350,16 +452,63 @@ export async function forgotPassword(_email: string): Promise<void> {
   throw new Error('Password reset is not available yet. Connect the mobile app to an authentication service.');
 }
 
-export async function updateUser(
-  userId: string,
-  updates: Partial<Pick<User, 'name' | 'phone' | 'unit' | 'notificationPrefs'>>
-): Promise<User> {
-  // Local profile update placeholder (no mock seed data).
-  return makeUser({
-    id: userId,
-    email: '',
-    name: updates.name ?? '',
-    phone: updates.phone ?? '',
-    unit: updates.unit,
+export async function updateUser(currentUser: User, updates: UpdateUserPayload): Promise<User> {
+  const hasProfileUpdates =
+    updates.name !== undefined ||
+    updates.phone !== undefined ||
+    updates.gender !== undefined ||
+    updates.unit !== undefined ||
+    updates.profileImageUri !== undefined;
+
+  if (!hasProfileUpdates) {
+    return {
+      ...currentUser,
+      notificationPrefs: updates.notificationPrefs ?? currentUser.notificationPrefs,
+    };
+  }
+
+  const client = requireSupabase();
+  const profile = await fetchOwnProfile(currentUser.id);
+  if (!profile) throw new Error('Unable to load your profile.');
+
+  const registration = await fetchOwnRegistration(currentUser.id);
+  let profileImagePath = profile.profile_image_path || registration?.profile_image_path || null;
+
+  if (updates.profileImageUri !== undefined) {
+    if (!updates.profileImageUri) {
+      profileImagePath = null;
+    } else if (updates.profileImageUri !== currentUser.avatarUrl) {
+      profileImagePath = await uploadProfileImage(currentUser.id, updates.profileImageUri);
+    }
+  }
+
+  const fullName = (updates.name ?? currentUser.name).trim();
+  const contactNumber = normalizePhPhone(updates.phone ?? currentUser.phone);
+  const gender = updates.gender ?? currentUser.gender ?? null;
+  const unit = updates.unit ?? currentUser.unit ?? null;
+
+  const { error } = await client.rpc('update_own_personal_info', {
+    p_full_name: fullName,
+    p_contact_number: contactNumber,
+    p_gender: gender,
+    p_profile_image_path: profileImagePath,
+    p_unit: unit,
   });
+
+  if (error) {
+    const normalized = error.message.toLowerCase();
+    if (normalized.includes('could not find the function') || normalized.includes('schema cache')) {
+      throw new Error(
+        'Personal information updates are not available yet. Apply the latest Supabase migration and try again.'
+      );
+    }
+    throw new Error(error.message || 'Unable to save your changes.');
+  }
+
+  const updatedProfile = (await fetchOwnProfile(currentUser.id)) ?? profile;
+  const updatedUser = await loadSessionUser(updatedProfile);
+  return {
+    ...updatedUser,
+    notificationPrefs: updates.notificationPrefs ?? currentUser.notificationPrefs,
+  };
 }

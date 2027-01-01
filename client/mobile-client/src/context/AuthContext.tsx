@@ -1,7 +1,14 @@
 import React, { createContext, useContext, useState, useCallback, useEffect } from 'react';
 import type { ReactNode } from 'react';
 import * as authService from '@/src/services/auth';
-import type { AuthSession, LoginPayload, RegisterPayload, RegisterResult, User } from '@/src/types';
+import type {
+  AuthSession,
+  LoginPayload,
+  RegisterPayload,
+  RegisterResult,
+  UpdateUserPayload,
+  User,
+} from '@/src/types';
 
 interface AuthContextValue {
   user: User | null;
@@ -10,7 +17,7 @@ interface AuthContextValue {
   login: (payload: LoginPayload) => Promise<void>;
   register: (payload: RegisterPayload) => Promise<RegisterResult>;
   logout: () => Promise<void>;
-  updateUser: (updates: Partial<Pick<User, 'name' | 'phone' | 'unit' | 'notificationPrefs'>>) => Promise<void>;
+  updateUser: (updates: UpdateUserPayload) => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
@@ -64,10 +71,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const updateUser = useCallback(
-    async (updates: Partial<Pick<User, 'name' | 'phone' | 'unit' | 'notificationPrefs'>>) => {
+    async (updates: UpdateUserPayload) => {
       if (!session) return;
-      const updated = await authService.updateUser(session.user.id, updates);
-      setSession({ ...session, user: updated });
+      const updated = await authService.updateUser(session.user, updates);
+      setSession((current) => (current ? { ...current, user: updated } : current));
     },
     [session]
   );
