@@ -67,12 +67,11 @@ export default function VisitorPassDetailScreen() {
             {pass.visitorPhone ? (
               <DetailRow label="Phone" value={pass.visitorPhone} />
             ) : null}
-            {pass.vehiclePlate ? (
-              <DetailRow label="Vehicle plate" value={pass.vehiclePlate} />
-            ) : null}
-            {pass.vehicleType ? (
-              <DetailRow label="Vehicle type" value={pass.vehicleType} />
-            ) : null}
+            <DetailRow label="Vehicle plate" value={pass.vehiclePlate} />
+            <DetailRow label="Vehicle type" value={pass.vehicleType} />
+            <DetailRow label="Vehicle brand" value={pass.vehicleBrand} />
+            <DetailRow label="Vehicle model" value={pass.vehicleModel} />
+            <DetailRow label="Vehicle color" value={pass.vehicleColor} />
             <DetailRow label="Start" value={formatDateTime(pass.scheduledStart)} />
             <DetailRow label="End" value={formatDateTime(pass.scheduledEnd)} />
             <DetailRow label="Requested" value={formatDateTime(pass.requestedAt)} />

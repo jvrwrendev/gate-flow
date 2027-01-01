@@ -1,23 +1,57 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, Image, Modal, Pressable } from 'react-native';
 import { useRouter } from 'expo-router';
-import { useForm, Controller } from 'react-hook-form';
+import { Controller, useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { format, addHours } from 'date-fns';
-import { StyledView, StyledText } from '@/src/components/ui/core';
+import { AlertCircle, CheckCircle2, X } from 'lucide-react-native';
+import { StyledPressable, StyledText, StyledView } from '@/src/components/ui/core';
 import { Button } from '@/src/components/ui/button';
 import { Input } from '@/src/components/ui/input';
-import { Select } from '@/src/components/ui/select';
+import { SearchableSelect, type SearchableSelectOption } from '@/src/components/ui/searchable-select';
 import { FormField } from '@/src/components/layout/form-field';
 import { Screen } from '@/src/components/layout/screen';
 import { ScreenHeader } from '@/src/components/layout/screen-header';
+import { BottomActionBar } from '@/src/components/layout/bottom-action-bar';
 import { ImageUploadField } from '@/src/components/shared/image-upload-field';
+import {
+  PlateCameraScanner,
+  type PlateCameraCapture,
+} from '@/src/components/shared/plate-camera-scanner';
 import { useAuth } from '@/src/context/AuthContext';
 import { visitorPassSchema, type VisitorPassSchema } from '@/src/lib/schemas';
-import { VEHICLE_TYPES } from '@/src/lib/constants';
+import {
+  getVehicleModels,
+  REGISTRATION_VEHICLE_TYPES,
+  VEHICLE_BRANDS,
+  VEHICLE_COLORS,
+} from '@/src/data/vehicleCatalog';
+import * as vehiclesService from '@/src/services/vehicles';
+import type { PlateRecognitionResult } from '@/src/services/vehicles';
 import * as visitorsService from '@/src/services/visitors';
+import { colors } from '@/src/theme/colors';
 
+type PlateScanState =
+  | { status: 'scanning' }
+  | { status: 'success'; result: PlateRecognitionResult }
+  | { status: 'error'; message: string }
+  | null;
 
-const typeOptions = VEHICLE_TYPES.map((t) => ({ label: t, value: t }));
+const TYPE_OPTIONS: SearchableSelectOption[] = REGISTRATION_VEHICLE_TYPES.map((type) => ({
+  label: type,
+  value: type,
+}));
+
+const BRAND_OPTIONS: SearchableSelectOption[] = VEHICLE_BRANDS.map((brand) => ({
+  label: brand.name,
+  value: brand.name,
+}));
+
+const COLOR_OPTIONS: SearchableSelectOption[] = VEHICLE_COLORS.map((color) => ({
+  label: color.label,
+  value: color.value,
+  swatch: color.swatch,
+}));
 
 function toLocalInputValue(date: Date) {
   return format(date, "yyyy-MM-dd'T'HH:mm");
@@ -27,28 +61,183 @@ export default function NewVisitorPassScreen() {
   const { user } = useAuth();
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
+  const [discardOpen, setDiscardOpen] = useState(false);
+  const [scannerOpen, setScannerOpen] = useState(false);
+  const [detectedPlateOpen, setDetectedPlateOpen] = useState(false);
+  const [scanState, setScanState] = useState<PlateScanState>(null);
+  const scanRequestRef = useRef(0);
+  const autoFilledPlateRef = useRef<string | null>(null);
+  const detectedPopupTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const now = new Date();
-  const defaultStart = toLocalInputValue(addHours(now, 2));
-  const defaultEnd = toLocalInputValue(addHours(now, 6));
+  const [defaultSchedule] = useState(() => {
+    const now = new Date();
+    return {
+      start: toLocalInputValue(addHours(now, 2)),
+      end: toLocalInputValue(addHours(now, 6)),
+    };
+  });
+
+  const emptyForm = useMemo(
+    () => ({
+      visitorName: '',
+      visitorPhone: '',
+      purpose: '',
+      vehiclePhotoUrl: '',
+      vehiclePlate: '',
+      vehicleType: undefined as VisitorPassSchema['vehicleType'] | undefined,
+      vehicleBrand: '',
+      vehicleModel: '',
+      vehicleColor: '',
+      scheduledStart: defaultSchedule.start,
+      scheduledEnd: defaultSchedule.end,
+      notes: '',
+    }),
+    [defaultSchedule]
+  );
+
+  const clearDetectedPopupTimer = () => {
+    if (detectedPopupTimerRef.current) {
+      clearTimeout(detectedPopupTimerRef.current);
+      detectedPopupTimerRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      scanRequestRef.current += 1;
+      if (detectedPopupTimerRef.current) {
+        clearTimeout(detectedPopupTimerRef.current);
+      }
+    };
+  }, []);
 
   const {
     control,
     handleSubmit,
+    reset,
+    setValue,
+    getValues,
+    clearErrors,
     formState: { errors, isSubmitting },
   } = useForm<VisitorPassSchema>({
     resolver: zodResolver(visitorPassSchema),
-    defaultValues: {
-      visitorName: '',
-      visitorPhone: '',
-      purpose: '',
-      vehiclePlate: '',
-      vehiclePhotoUrl: '',
-      scheduledStart: defaultStart,
-      scheduledEnd: defaultEnd,
-      notes: '',
-    },
+    defaultValues: emptyForm,
   });
+
+  const watchedValues = useWatch({ control }) as Partial<VisitorPassSchema>;
+  const selectedBrand = watchedValues.vehicleBrand ?? '';
+
+  const hasUnsavedChanges = useMemo(
+    () =>
+      Boolean(
+        (watchedValues.visitorName ?? '').trim() ||
+          (watchedValues.visitorPhone ?? '').trim() ||
+          (watchedValues.purpose ?? '').trim() ||
+          (watchedValues.vehiclePhotoUrl ?? '').trim() ||
+          (watchedValues.vehiclePlate ?? '').trim() ||
+          watchedValues.vehicleType ||
+          watchedValues.vehicleBrand ||
+          watchedValues.vehicleModel ||
+          watchedValues.vehicleColor ||
+          (watchedValues.notes ?? '').trim() ||
+          (watchedValues.scheduledStart && watchedValues.scheduledStart !== defaultSchedule.start) ||
+          (watchedValues.scheduledEnd && watchedValues.scheduledEnd !== defaultSchedule.end)
+      ),
+    [watchedValues, defaultSchedule]
+  );
+
+  const brandModels = useMemo(() => getVehicleModels(selectedBrand), [selectedBrand]);
+  const modelOptions = useMemo(
+    () => brandModels.map((model) => ({ label: model, value: model })),
+    [brandModels]
+  );
+  const hasBrand = selectedBrand.length > 0;
+  const requiresManualModel = hasBrand && brandModels.length === 0;
+
+  const handleBrandChange = (brand: string) => {
+    if (brand === getValues('vehicleBrand')) return;
+    setValue('vehicleBrand', brand, { shouldDirty: true, shouldValidate: true });
+    setValue('vehicleModel', '', { shouldDirty: true });
+    clearErrors('vehicleModel');
+  };
+
+  const clearPlateScan = () => {
+    scanRequestRef.current += 1;
+    clearDetectedPopupTimer();
+    autoFilledPlateRef.current = null;
+    setDetectedPlateOpen(false);
+    setScanState(null);
+  };
+
+  const handlePhotoChange = (uri: string | undefined) => {
+    const requestId = ++scanRequestRef.current;
+    clearDetectedPopupTimer();
+    setDetectedPlateOpen(false);
+
+    if (!uri) {
+      setScanState(null);
+      const currentPlate = getValues('vehiclePlate');
+      if (autoFilledPlateRef.current && currentPlate === autoFilledPlateRef.current) {
+        setValue('vehiclePlate', '', { shouldDirty: true });
+      }
+      autoFilledPlateRef.current = null;
+      return;
+    }
+
+    // A new photo starts a fresh scan, so clear any value tied to the previous photo.
+    setValue('vehiclePlate', '', { shouldDirty: true });
+    clearErrors('vehiclePlate');
+    autoFilledPlateRef.current = null;
+    setScanState({ status: 'scanning' });
+
+    void (async () => {
+      try {
+        const result = await vehiclesService.recognizeVehiclePlate(uri);
+        if (requestId !== scanRequestRef.current) return;
+
+        if (result.recognized && result.plateNumber) {
+          setValue('vehiclePlate', result.plateNumber, { shouldDirty: true });
+          clearErrors('vehiclePlate');
+          autoFilledPlateRef.current = result.plateNumber;
+          setScanState({ status: 'success', result });
+          setDetectedPlateOpen(true);
+        } else {
+          setScanState({
+            status: 'error',
+            message:
+              result.message ||
+              'No readable plate number was found. Upload another photo and try again.',
+          });
+        }
+      } catch (e) {
+        if (requestId !== scanRequestRef.current) return;
+        setScanState({
+          status: 'error',
+          message:
+            e instanceof Error
+              ? e.message
+              : 'Unable to scan the plate number. Upload another photo and try again.',
+        });
+      }
+    })();
+  };
+
+  const handleScannerCapture = ({ photoUri, plateNumber, result }: PlateCameraCapture) => {
+    scanRequestRef.current += 1;
+    clearDetectedPopupTimer();
+    setValue('vehiclePhotoUrl', photoUri, { shouldDirty: true });
+    setValue('vehiclePlate', plateNumber, { shouldDirty: true });
+    clearErrors('vehiclePhotoUrl');
+    clearErrors('vehiclePlate');
+    autoFilledPlateRef.current = plateNumber;
+    setScanState({ status: 'success', result });
+    setScannerOpen(false);
+    // Let the full-screen camera modal dismiss before presenting the result popup.
+    detectedPopupTimerRef.current = setTimeout(() => {
+      detectedPopupTimerRef.current = null;
+      setDetectedPlateOpen(true);
+    }, 350);
+  };
 
   const onSubmit = async (data: VisitorPassSchema) => {
     setError(null);
@@ -60,19 +249,68 @@ export default function NewVisitorPassScreen() {
     }
   };
 
+  const handleDiscardPress = () => {
+    if (!hasUnsavedChanges) {
+      reset(emptyForm);
+      clearPlateScan();
+      setError(null);
+      return;
+    }
+    setDiscardOpen(true);
+  };
+
+  const confirmDiscard = () => {
+    reset(emptyForm);
+    clearPlateScan();
+    setError(null);
+    setDiscardOpen(false);
+  };
+
+  const isScanning = scanState?.status === 'scanning';
+  const detectedPlate =
+    scanState?.status === 'success'
+      ? watchedValues.vehiclePlate || scanState.result.plateNumber || ''
+      : '';
+  const detectedPreviewUri =
+    scanState?.status === 'success'
+      ? scanState.result.cropImage || watchedValues.vehiclePhotoUrl || null
+      : null;
+
   return (
-    <Screen scroll keyboardShouldPersistTaps="handled">
+    <Screen
+      scroll
+      avoidKeyboard
+      keyboardShouldPersistTaps="handled"
+      footer={
+        <BottomActionBar>
+          <StyledView className="flex-row gap-3">
+            <Button
+              variant="outline"
+              className="px-4"
+              style={{ flex: 1 }}
+              onPress={handleDiscardPress}
+            >
+              Discard
+            </Button>
+            <Button
+              className="px-4"
+              style={{ flex: 1.4 }}
+              loading={isSubmitting}
+              disabled={isScanning || isSubmitting}
+              onPress={() => void handleSubmit(onSubmit)()}
+            >
+              {isScanning ? 'Scanning Plate…' : 'Request pass'}
+            </Button>
+          </StyledView>
+        </BottomActionBar>
+      }
+    >
       <StyledView className="px-5 pt-4">
         <ScreenHeader
           title="Request visitor pass"
           subtitle="Submit a visitor access request for approval"
           showBack
           className="mb-6"
-          rightAction={
-            <Button size="sm" className="px-4" loading={isSubmitting} onPress={() => handleSubmit(onSubmit)()}>
-              Request pass
-            </Button>
-          }
         />
 
         <StyledView className="gap-4">
@@ -81,6 +319,198 @@ export default function NewVisitorPassScreen() {
               control={control}
               name="visitorName"
               placeholder="Jane Smith"
+            />
+          </FormField>
+
+          <FormField label="Vehicle image" error={errors.vehiclePhotoUrl?.message}>
+            <Controller
+              control={control}
+              name="vehiclePhotoUrl"
+              render={({ field: { onChange, value } }) => (
+                <>
+                  <ImageUploadField
+                    value={value || undefined}
+                    onTakePhoto={() => setScannerOpen(true)}
+                    onChange={(uri) => {
+                      onChange(uri ?? '');
+                      handlePhotoChange(uri);
+                    }}
+                  />
+
+                  {scanState?.status === 'scanning' ? (
+                    <StyledView className="mt-2 flex-row items-center gap-3 rounded-xl border border-primary/20 bg-accent px-3.5 py-3">
+                      <ActivityIndicator size="small" color={colors.primary} />
+                      <StyledView className="flex-1">
+                        <StyledText className="text-sm font-semibold text-foreground">
+                          Scanning plate number…
+                        </StyledText>
+                        <StyledText className="mt-0.5 text-[13px] leading-5 text-muted-foreground">
+                          Detecting the plate and reading the characters from your photo.
+                        </StyledText>
+                      </StyledView>
+                    </StyledView>
+                  ) : scanState?.status === 'error' ? (
+                    <StyledView
+                      className="mt-2 flex-row items-start gap-2.5 rounded-xl border border-destructive/20 bg-destructive/5 px-3.5 py-3"
+                      accessibilityRole="alert"
+                    >
+                      <AlertCircle size={18} color={colors.destructive} style={{ marginTop: 1 }} />
+                      <StyledView className="flex-1">
+                        <StyledText className="text-sm font-semibold text-foreground">
+                          Plate not recognized
+                        </StyledText>
+                        <StyledText className="mt-0.5 text-[13px] leading-5 text-muted-foreground">
+                          {scanState.message}
+                        </StyledText>
+                        <StyledPressable
+                          onPress={() => setScannerOpen(true)}
+                          accessibilityRole="button"
+                          className="mt-2 self-start"
+                        >
+                          <StyledText className="text-[13px] font-semibold text-primary">
+                            Try camera again
+                          </StyledText>
+                        </StyledPressable>
+                      </StyledView>
+                    </StyledView>
+                  ) : null}
+                </>
+              )}
+            />
+          </FormField>
+
+          <FormField label="Plate number" error={errors.vehiclePlate?.message}>
+            <Controller
+              control={control}
+              name="vehiclePlate"
+              render={({ field: { onChange, onBlur, value } }) => (
+                <Input
+                  value={value ?? ''}
+                  onChangeText={(text) => {
+                    autoFilledPlateRef.current = null;
+                    onChange(text);
+                  }}
+                  onBlur={onBlur}
+                  placeholder="ABC-1234"
+                  autoCapitalize="characters"
+                  invalid={!!errors.vehiclePlate}
+                  editable={!isScanning}
+                />
+              )}
+            />
+          </FormField>
+
+          <FormField label="Vehicle type" error={errors.vehicleType?.message}>
+            <Controller
+              control={control}
+              name="vehicleType"
+              render={({ field: { onChange, value } }) => (
+                <SearchableSelect
+                  value={value}
+                  options={TYPE_OPTIONS}
+                  onChange={onChange}
+                  placeholder="Select vehicle type"
+                  modalTitle="Vehicle type"
+                  modalSubtitle="Choose the type of vehicle"
+                  searchPlaceholder="Search vehicle types"
+                  emptyTitle="Vehicle type not found"
+                  emptyDescription="Try a different vehicle type."
+                  invalid={!!errors.vehicleType}
+                />
+              )}
+            />
+          </FormField>
+
+          <FormField label="Brand" error={errors.vehicleBrand?.message}>
+            <Controller
+              control={control}
+              name="vehicleBrand"
+              render={({ field: { value } }) => (
+                <SearchableSelect
+                  value={value}
+                  options={BRAND_OPTIONS}
+                  onChange={handleBrandChange}
+                  placeholder="Select brand"
+                  modalTitle="Vehicle brand"
+                  modalSubtitle="Choose from 58 brands"
+                  searchPlaceholder="Search brands"
+                  emptyTitle="Brand not found"
+                  emptyDescription="Try a different brand name."
+                  invalid={!!errors.vehicleBrand}
+                />
+              )}
+            />
+          </FormField>
+
+          <FormField label="Model" error={errors.vehicleModel?.message}>
+            {!hasBrand ? (
+              <SearchableSelect
+                value=""
+                options={[]}
+                onChange={() => {}}
+                placeholder="Select a brand first"
+                disabled
+              />
+            ) : requiresManualModel ? (
+              <Controller
+                control={control}
+                name="vehicleModel"
+                render={({ field: { onChange, onBlur, value } }) => (
+                  <>
+                    <Input
+                      value={value ?? ''}
+                      onChangeText={onChange}
+                      onBlur={onBlur}
+                      placeholder="Enter model name"
+                      autoCapitalize="words"
+                      invalid={!!errors.vehicleModel}
+                    />
+                    <StyledText className="text-[13px] leading-5 text-muted-foreground">
+                      No model list is available for {selectedBrand}. Enter the model manually.
+                    </StyledText>
+                  </>
+                )}
+              />
+            ) : (
+              <Controller
+                control={control}
+                name="vehicleModel"
+                render={({ field: { onChange, value } }) => (
+                  <SearchableSelect
+                    value={value}
+                    options={modelOptions}
+                    onChange={onChange}
+                    placeholder="Select model"
+                    modalTitle={`${selectedBrand} models`}
+                    modalSubtitle="Choose a model for the selected brand"
+                    searchPlaceholder="Search models"
+                    emptyTitle="Model not found"
+                    emptyDescription={`No ${selectedBrand} model matches your search.`}
+                    invalid={!!errors.vehicleModel}
+                  />
+                )}
+              />
+            )}
+          </FormField>
+
+          <FormField label="Color" error={errors.vehicleColor?.message}>
+            <Controller
+              control={control}
+              name="vehicleColor"
+              render={({ field: { onChange, value } }) => (
+                <SearchableSelect
+                  value={value}
+                  options={COLOR_OPTIONS}
+                  onChange={onChange}
+                  placeholder="Select color"
+                  modalTitle="Vehicle color"
+                  modalSubtitle="Choose the vehicle color"
+                  searchPlaceholder="Search colors"
+                  emptyTitle="Color not found"
+                  emptyDescription="Try a different color name."
+                  invalid={!!errors.vehicleColor}
+                />
+              )}
             />
           </FormField>
 
@@ -98,44 +528,6 @@ export default function NewVisitorPassScreen() {
               control={control}
               name="purpose"
               placeholder="Dinner, delivery, maintenance..."
-            />
-          </FormField>
-
-          <FormField label="Vehicle plate (optional)" error={errors.vehiclePlate?.message}>
-            <ControlledInput
-              control={control}
-              name="vehiclePlate"
-              placeholder="TMP-1234"
-              autoCapitalize="characters"
-            />
-          </FormField>
-
-          <FormField label="Vehicle type (optional)" error={errors.vehicleType?.message}>
-            <Controller
-              control={control}
-              name="vehicleType"
-              render={({ field: { onChange, value } }) => (
-                <Select
-                  placeholder="Select type"
-                  value={value}
-                  options={typeOptions}
-                  onChange={onChange}
-                />
-              )}
-            />
-          </FormField>
-
-          <FormField label="Vehicle image (optional)" error={errors.vehiclePhotoUrl?.message}>
-            <Controller
-              control={control}
-              name="vehiclePhotoUrl"
-              render={({ field: { onChange, value } }) => (
-                <ImageUploadField
-                  value={value || undefined}
-                  onChange={(uri) => onChange(uri ?? '')}
-                  error={errors.vehiclePhotoUrl?.message}
-                />
-              )}
             />
           </FormField>
 
@@ -168,6 +560,111 @@ export default function NewVisitorPassScreen() {
           ) : null}
         </StyledView>
       </StyledView>
+
+      {scannerOpen ? (
+        <PlateCameraScanner
+          onClose={() => setScannerOpen(false)}
+          onCapture={handleScannerCapture}
+        />
+      ) : null}
+
+      {detectedPlateOpen && scanState?.status === 'success' ? (
+        <Modal
+          visible
+          transparent
+          animationType="fade"
+          onRequestClose={() => setDetectedPlateOpen(false)}
+        >
+          <StyledView className="flex-1 items-center justify-center bg-black/55 px-5">
+            <StyledView
+              className="w-full rounded-2xl border border-border bg-white p-5"
+              style={{ maxWidth: 420 }}
+            >
+              <StyledView className="flex-row items-center justify-between">
+                <StyledView className="flex-1 flex-row items-center gap-2.5 pr-3">
+                  <CheckCircle2 size={22} color="#059669" style={{ flexShrink: 0 }} />
+                  <StyledText className="text-lg font-semibold text-foreground">
+                    Plate number detected
+                  </StyledText>
+                </StyledView>
+                <StyledPressable
+                  onPress={() => setDetectedPlateOpen(false)}
+                  accessibilityRole="button"
+                  accessibilityLabel="Exit and close plate details"
+                  hitSlop={10}
+                  className="h-9 w-9 items-center justify-center rounded-full bg-slate-100 active:bg-slate-200"
+                >
+                  <X size={19} color={colors.navy} />
+                </StyledPressable>
+              </StyledView>
+
+              {detectedPreviewUri ? (
+                <StyledView className="mt-4 overflow-hidden rounded-xl border border-border bg-slate-50">
+                  <Image
+                    source={{ uri: detectedPreviewUri }}
+                    style={{ width: '100%', height: 150 }}
+                    resizeMode="cover"
+                  />
+                </StyledView>
+              ) : null}
+
+              <StyledView className="mt-4 items-center rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-4">
+                <StyledText className="text-[11px] font-semibold uppercase tracking-[1.8px] text-emerald-700">
+                  Recognized plate number
+                </StyledText>
+                <StyledText className="mt-1.5 text-3xl font-bold tracking-[2.5px] text-navy">
+                  {detectedPlate}
+                </StyledText>
+              </StyledView>
+
+              <StyledText className="mt-4 text-center text-[13px] leading-5 text-muted-foreground">
+                The photo and plate number were added to the form. You can edit the plate
+                number before continuing.
+              </StyledText>
+
+              <Button className="mt-5 w-full" onPress={() => setDetectedPlateOpen(false)}>
+                <X size={17} color={colors.primaryForeground} />
+                <StyledText className="ml-2 font-medium text-primary-foreground">Close</StyledText>
+              </Button>
+            </StyledView>
+          </StyledView>
+        </Modal>
+      ) : null}
+
+      <Modal
+        visible={discardOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setDiscardOpen(false)}
+      >
+        <StyledView className="flex-1 items-center justify-center bg-black/40 px-5">
+          <Pressable
+            style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 }}
+            onPress={() => setDiscardOpen(false)}
+            accessibilityLabel="Close discard confirmation"
+          />
+          <StyledView
+            className="w-full max-w-[400px] rounded-2xl border border-border bg-background p-5"
+            accessibilityRole="alert"
+          >
+            <StyledText className="text-xl font-semibold text-foreground">
+              Discard changes?
+            </StyledText>
+            <StyledText className="mt-2 text-[15px] leading-6 text-muted-foreground">
+              Your visitor pass details have not been submitted yet. This will clear all
+              entered information.
+            </StyledText>
+            <StyledView className="mt-5 flex-row justify-between gap-3">
+              <Button variant="destructive" className="flex-1" onPress={confirmDiscard}>
+                Discard Changes
+              </Button>
+              <Button variant="outline" className="flex-1" onPress={() => setDiscardOpen(false)}>
+                Cancel
+              </Button>
+            </StyledView>
+          </StyledView>
+        </StyledView>
+      </Modal>
     </Screen>
   );
 }

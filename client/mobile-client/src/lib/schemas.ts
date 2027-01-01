@@ -86,12 +86,17 @@ export type RegisterVehicleSchema = z.infer<typeof registerVehicleSchema>;
 
 export const visitorPassSchema = z
   .object({
-    visitorName: z.string().min(2, 'Visitor name is required.'),
+    visitorName: z.string().trim().min(2, 'Visitor name is required.'),
     visitorPhone: z.string().optional(),
-    purpose: z.string().min(3, 'Purpose is required.'),
-    vehiclePlate: z.string().optional(),
-    vehicleType: z.enum(VEHICLE_TYPE_OPTIONS).optional(),
-    vehiclePhotoUrl: imageUriSchema.optional().or(z.literal('')),
+    purpose: z.string().trim().min(3, 'Purpose is required.'),
+    vehiclePhotoUrl: imageUriSchema.min(1, 'Vehicle image is required.'),
+    vehiclePlate: z.string().trim().min(3, 'Plate number is required.'),
+    vehicleType: z.enum(REGISTRATION_VEHICLE_TYPES, {
+      error: 'Please select a vehicle type.',
+    }),
+    vehicleBrand: z.string().min(1, 'Brand is required.'),
+    vehicleModel: z.string().trim().min(1, 'Model is required.'),
+    vehicleColor: z.string().min(1, 'Color is required.'),
     scheduledStart: z.string().min(1, 'Start date/time is required.'),
     scheduledEnd: z.string().min(1, 'End date/time is required.'),
     notes: z.string().optional(),
