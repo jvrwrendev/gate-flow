@@ -573,11 +573,11 @@ export default function NewVehicleScreen() {
               Your vehicle details have not been registered yet. This will clear all entered
               information.
             </StyledText>
-            <StyledView className="mt-5 gap-3">
-              <Button variant="destructive" onPress={confirmDiscard}>
+            <StyledView className="mt-5 flex-row justify-between gap-3">
+              <Button variant="destructive" className="flex-1" onPress={confirmDiscard}>
                 Discard Changes
               </Button>
-              <Button variant="outline" onPress={() => setDiscardOpen(false)}>
+              <Button variant="outline" className="flex-1" onPress={() => setDiscardOpen(false)}>
                 Cancel
               </Button>
             </StyledView>
