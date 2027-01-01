@@ -87,7 +87,14 @@ export type RegisterVehicleSchema = z.infer<typeof registerVehicleSchema>;
 export const visitorPassSchema = z
   .object({
     visitorName: z.string().trim().min(2, 'Visitor name is required.'),
-    visitorPhone: z.string().optional(),
+    visitorPhone: z
+      .string()
+      .optional()
+      .refine((v) => {
+        if (!v) return true;
+        const digits = v.replace(/\D/g, '').replace(/^63/, '').replace(/^0/, '');
+        return /^9\d{9}$/.test(digits);
+      }, 'Enter a valid PH mobile number (10 digits starting with 9).'),
     purpose: z.string().trim().min(3, 'Purpose is required.'),
     vehiclePhotoUrl: imageUriSchema.min(1, 'Vehicle image is required.'),
     vehiclePlate: z.string().trim().min(3, 'Plate number is required.'),

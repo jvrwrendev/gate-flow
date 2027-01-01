@@ -9,6 +9,7 @@ import { StyledPressable, StyledText, StyledView } from '@/src/components/ui/cor
 import { Button } from '@/src/components/ui/button';
 import { Input } from '@/src/components/ui/input';
 import { SearchableSelect, type SearchableSelectOption } from '@/src/components/ui/searchable-select';
+import { DateTimeField } from '@/src/components/ui/date-time-field';
 import { FormField } from '@/src/components/layout/form-field';
 import { Screen } from '@/src/components/layout/screen';
 import { ScreenHeader } from '@/src/components/layout/screen-header';
@@ -53,8 +54,24 @@ const COLOR_OPTIONS: SearchableSelectOption[] = VEHICLE_COLORS.map((color) => ({
   swatch: color.swatch,
 }));
 
+const PURPOSE_OPTIONS: SearchableSelectOption[] = [
+  { label: 'Entry', value: 'Entry' },
+  { label: 'Delivery', value: 'Delivery' },
+  { label: 'Maintenance', value: 'Maintenance' },
+  { label: 'Visit', value: 'Visit' },
+  { label: 'Pickup', value: 'Pickup' },
+  { label: 'Other', value: 'Other' },
+];
+
 function toLocalInputValue(date: Date) {
   return format(date, "yyyy-MM-dd'T'HH:mm");
+}
+
+function normalizePhMobileInput(text: string): string {
+  let digits = text.replace(/\D/g, '');
+  if (digits.startsWith('63')) digits = digits.slice(2);
+  if (digits.startsWith('0')) digits = digits.slice(1);
+  return digits.slice(0, 10);
 }
 
 export default function NewVisitorPassScreen() {
@@ -242,7 +259,11 @@ export default function NewVisitorPassScreen() {
   const onSubmit = async (data: VisitorPassSchema) => {
     setError(null);
     try {
-      const pass = await visitorsService.createVisitorPass(user!.id, data);
+      const visitorPhone = normalizePhMobileInput(data.visitorPhone ?? '');
+      const pass = await visitorsService.createVisitorPass(user!.id, {
+        ...data,
+        visitorPhone: visitorPhone ? `+63${visitorPhone}` : undefined,
+      });
       router.replace(`/visitor/${pass.id}`);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Failed to request visitor pass');
@@ -515,35 +536,88 @@ export default function NewVisitorPassScreen() {
           </FormField>
 
           <FormField label="Visitor phone (optional)" error={errors.visitorPhone?.message}>
-            <ControlledInput
+            <Controller
               control={control}
               name="visitorPhone"
-              placeholder="+1 555 0000"
-              keyboardType="phone-pad"
+              render={({ field: { onChange, onBlur, value } }) => (
+                <StyledView
+                  className={`flex-row items-center rounded-xl border bg-background ${
+                    errors.visitorPhone ? 'border-destructive' : 'border-input'
+                  }`}
+                >
+                  <StyledView className="h-14 flex-row items-center gap-2 border-r border-border px-4">
+                    <StyledText className="text-[20px]">🇵🇭</StyledText>
+                    <StyledText className="text-base font-medium text-foreground">+63</StyledText>
+                  </StyledView>
+                  <StyledView className="flex-1">
+                    <Input
+                      value={value ?? ''}
+                      onChangeText={(text) => onChange(normalizePhMobileInput(text))}
+                      onBlur={onBlur}
+                      placeholder="912 345 6789"
+                      keyboardType="phone-pad"
+                      textContentType="telephoneNumber"
+                      autoComplete="tel"
+                      invalid={!!errors.visitorPhone}
+                      className="border-0"
+                      containerClassName="border-0"
+                    />
+                  </StyledView>
+                </StyledView>
+              )}
             />
           </FormField>
 
           <FormField label="Purpose of visit" error={errors.purpose?.message}>
-            <ControlledInput
+            <Controller
               control={control}
               name="purpose"
-              placeholder="Dinner, delivery, maintenance..."
+              render={({ field: { onChange, value } }) => (
+                <SearchableSelect
+                  value={value}
+                  options={PURPOSE_OPTIONS}
+                  onChange={onChange}
+                  placeholder="Select purpose of visit"
+                  modalTitle="Purpose of visit"
+                  modalSubtitle="Choose the reason for the visitor entry"
+                  searchPlaceholder="Search purposes"
+                  emptyTitle="Purpose not found"
+                  emptyDescription="Try a different purpose."
+                  invalid={!!errors.purpose}
+                />
+              )}
             />
           </FormField>
 
-          <FormField label="Start" error={errors.scheduledStart?.message}>
-            <ControlledInput
+          <FormField label="Start date & time" error={errors.scheduledStart?.message}>
+            <Controller
               control={control}
               name="scheduledStart"
-              placeholder="YYYY-MM-DDTHH:MM"
+              render={({ field: { onChange, value } }) => (
+                <DateTimeField
+                  value={value}
+                  onChange={onChange}
+                  placeholder="Select start date and time"
+                  modalTitle="Start date & time"
+                  invalid={!!errors.scheduledStart}
+                />
+              )}
             />
           </FormField>
 
-          <FormField label="End" error={errors.scheduledEnd?.message}>
-            <ControlledInput
+          <FormField label="End date & time" error={errors.scheduledEnd?.message}>
+            <Controller
               control={control}
               name="scheduledEnd"
-              placeholder="YYYY-MM-DDTHH:MM"
+              render={({ field: { onChange, value } }) => (
+                <DateTimeField
+                  value={value}
+                  onChange={onChange}
+                  placeholder="Select end date and time"
+                  modalTitle="End date & time"
+                  invalid={!!errors.scheduledEnd}
+                />
+              )}
             />
           </FormField>
 
