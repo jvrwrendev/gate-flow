@@ -12,7 +12,6 @@ import { FormField } from '@/src/components/layout/form-field';
 import { Screen } from '@/src/components/layout/screen';
 import { BottomActionBar } from '@/src/components/layout/bottom-action-bar';
 import { ScreenHeader } from '@/src/components/layout/screen-header';
-import { Card } from '@/src/components/ui/card';
 
 const schema = z
   .object({
@@ -90,7 +89,7 @@ export default function ChangePasswordScreen() {
           </StyledView>
         ) : null}
 
-        <Card className="gap-4 p-4">
+        <StyledView className="gap-4">
           <FormField label="Current password" error={errors.currentPassword?.message}>
             <PasswordInput
               control={control}
@@ -127,7 +126,7 @@ export default function ChangePasswordScreen() {
           <Muted className="text-[13px] leading-5">
             Use at least 8 characters, including an uppercase letter and a number.
           </Muted>
-        </Card>
+        </StyledView>
       </StyledView>
     </Screen>
   );
