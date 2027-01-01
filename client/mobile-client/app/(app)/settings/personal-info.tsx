@@ -1,10 +1,12 @@
 import { useState } from 'react';
-import { Image } from 'react-native';
+import { Image, Modal, Pressable } from 'react-native';
+import { useRouter } from 'expo-router';
 import { useForm, Controller } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { Check, IdCard, ShieldCheck } from 'lucide-react-native';
-import { StyledView, StyledText } from '@/src/components/ui/core';
+import { StyledPressable, StyledView, StyledText } from '@/src/components/ui/core';
+import { Badge } from '@/src/components/ui/badge';
 import { Button } from '@/src/components/ui/button';
 import { Input } from '@/src/components/ui/input';
 import { Select } from '@/src/components/ui/select';
@@ -58,14 +60,50 @@ const schema = z.object({
 
 type FormData = z.infer<typeof schema>;
 
+type TabId = 'personal' | 'identity';
+
+const VERIFICATION_STATUS: Record<
+  NonNullable<ReturnType<typeof verificationStatusOf>>,
+  { label: string; description: string; variant: 'success' | 'warning' | 'destructive' | 'outline' }
+> = {
+  approved: {
+    label: 'Verified',
+    description: 'Your identity documents have been reviewed and approved.',
+    variant: 'success',
+  },
+  pending: {
+    label: 'Pending verification',
+    description: 'Your identity documents are still waiting for admin review.',
+    variant: 'warning',
+  },
+  rejected: {
+    label: 'Rejected',
+    description: 'Your identity verification was rejected.',
+    variant: 'destructive',
+  },
+  suspended: {
+    label: 'Suspended',
+    description: 'Your verified account has been suspended.',
+    variant: 'destructive',
+  },
+};
+
+function verificationStatusOf(user: ReturnType<typeof useAuth>['user']) {
+  return user?.verificationStatus ?? null;
+}
+
 export default function PersonalInfoScreen() {
   const { user, updateUser } = useAuth();
+  const router = useRouter();
+  const [activeTab, setActiveTab] = useState<TabId>('personal');
   const [saved, setSaved] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [confirmOpen, setConfirmOpen] = useState(false);
 
   const {
     control,
     handleSubmit,
+    trigger,
     formState: { errors, isSubmitting },
   } = useForm<FormData>({
     resolver: zodResolver(schema),
@@ -95,18 +133,54 @@ export default function PersonalInfoScreen() {
     }
   };
 
+  const openSaveConfirmation = async () => {
+    setSaveError(null);
+    const valid = await trigger();
+    if (!valid) return;
+    setConfirmOpen(true);
+  };
+
+  const confirmSave = () => {
+    setConfirmOpen(false);
+    void handleSubmit(onSubmit)();
+  };
+
   const hasIdentityInfo = Boolean(user?.idType || user?.idFrontImageUrl || user?.idBackImageUrl);
+  const statusKey = verificationStatusOf(user);
+  const verification = statusKey
+    ? VERIFICATION_STATUS[statusKey]
+    : {
+        label: 'Not submitted',
+        description: 'No identity verification record was found for this account.',
+        variant: 'outline' as const,
+      };
 
   return (
     <Screen
       scroll
       keyboardShouldPersistTaps="handled"
       footer={
-        <BottomActionBar>
-          <Button className="w-full" loading={isSubmitting} onPress={() => handleSubmit(onSubmit)()}>
-            Save changes
-          </Button>
-        </BottomActionBar>
+        activeTab === 'personal' ? (
+          <BottomActionBar>
+            <StyledView className="flex-row justify-between gap-3">
+              <Button
+                variant="outline"
+                className="flex-1"
+                onPress={() => router.back()}
+                disabled={isSubmitting}
+              >
+                Cancel
+              </Button>
+              <Button
+                className="flex-1"
+                loading={isSubmitting}
+                onPress={() => void openSaveConfirmation()}
+              >
+                Save changes
+              </Button>
+            </StyledView>
+          </BottomActionBar>
+        ) : undefined
       }
     >
       <StyledView className="gap-5 px-5 pt-4">
@@ -116,7 +190,43 @@ export default function PersonalInfoScreen() {
           showBack
         />
 
-        <StyledView className="gap-5">
+        <StyledView className="flex-row rounded-xl border border-border bg-slate-100 p-1">
+          <StyledPressable
+            onPress={() => setActiveTab('personal')}
+            accessibilityRole="tab"
+            accessibilityState={{ selected: activeTab === 'personal' }}
+            className={`flex-1 items-center justify-center rounded-lg py-2.5 ${
+              activeTab === 'personal' ? 'bg-white' : ''
+            }`}
+          >
+            <StyledText
+              className={`text-sm font-semibold ${
+                activeTab === 'personal' ? 'text-primary' : 'text-muted-foreground'
+              }`}
+            >
+              Personal Info
+            </StyledText>
+          </StyledPressable>
+          <StyledPressable
+            onPress={() => setActiveTab('identity')}
+            accessibilityRole="tab"
+            accessibilityState={{ selected: activeTab === 'identity' }}
+            className={`flex-1 items-center justify-center rounded-lg py-2.5 ${
+              activeTab === 'identity' ? 'bg-white' : ''
+            }`}
+          >
+            <StyledText
+              className={`text-sm font-semibold ${
+                activeTab === 'identity' ? 'text-primary' : 'text-muted-foreground'
+              }`}
+            >
+              ID Verification
+            </StyledText>
+          </StyledPressable>
+        </StyledView>
+
+        {activeTab === 'personal' ? (
+          <StyledView className="gap-5">
           <Controller
             control={control}
             name="profileImageUri"
@@ -214,40 +324,94 @@ export default function PersonalInfoScreen() {
               {saveError}
             </StyledText>
           ) : null}
-        </StyledView>
-
-        <StyledView className="gap-3">
-          <StyledView className="flex-row items-center gap-2">
-            <ShieldCheck size={18} color="#087FE8" />
-            <StyledText className="text-base font-semibold text-foreground">Identity verification</StyledText>
           </StyledView>
-
-          {hasIdentityInfo ? (
-            <StyledView className="gap-4 rounded-2xl border border-border bg-white p-4">
-              <StyledView className="flex-row items-center gap-3 rounded-xl bg-slate-50 px-3.5 py-3">
-                <IdCard size={19} color="#475569" />
-                <StyledView className="flex-1">
-                  <StyledText className="text-[12px] font-medium uppercase tracking-wide text-muted-foreground">
-                    Valid ID type
-                  </StyledText>
-                  <StyledText className="mt-0.5 text-[15px] font-semibold text-foreground">
-                    {formatIdType(user?.idType)}
+        ) : (
+          <StyledView className="gap-4">
+            <StyledView className="gap-3 rounded-2xl border border-border bg-white p-4">
+              <StyledView className="flex-row items-center justify-between gap-3">
+                <StyledView className="flex-1 flex-row items-center gap-2.5">
+                  <ShieldCheck size={19} color="#087FE8" />
+                  <StyledText className="text-base font-semibold text-foreground">
+                    Verification status
                   </StyledText>
                 </StyledView>
+                <Badge variant={verification.variant}>{verification.label}</Badge>
               </StyledView>
-
-              <IdentityImage label="Valid ID front" uri={user?.idFrontImageUrl} />
-              <IdentityImage label="Valid ID back" uri={user?.idBackImageUrl} />
-            </StyledView>
-          ) : (
-            <StyledView className="rounded-2xl border border-dashed border-border bg-muted/20 px-4 py-5">
-              <StyledText className="text-center text-sm leading-5 text-muted-foreground">
-                No identity verification records were found for this account.
+              <StyledText className="text-[13px] leading-5 text-muted-foreground">
+                {verification.description}
               </StyledText>
+              {user?.verificationStatus === 'rejected' && user.rejectionReason ? (
+                <StyledText className="rounded-xl border border-destructive/20 bg-destructive/5 px-3 py-2.5 text-[13px] text-destructive">
+                  Reason: {user.rejectionReason}
+                </StyledText>
+              ) : null}
             </StyledView>
-          )}
-        </StyledView>
+
+            {hasIdentityInfo ? (
+              <StyledView className="gap-4 rounded-2xl border border-border bg-white p-4">
+                <StyledView className="flex-row items-center gap-3 rounded-xl bg-slate-50 px-3.5 py-3">
+                  <IdCard size={19} color="#475569" />
+                  <StyledView className="flex-1">
+                    <StyledText className="text-[12px] font-medium uppercase tracking-wide text-muted-foreground">
+                      Valid ID type
+                    </StyledText>
+                    <StyledText className="mt-0.5 text-[15px] font-semibold text-foreground">
+                      {formatIdType(user?.idType)}
+                    </StyledText>
+                  </StyledView>
+                </StyledView>
+
+                <IdentityImage label="Valid ID front" uri={user?.idFrontImageUrl} />
+                <IdentityImage label="Valid ID back" uri={user?.idBackImageUrl} />
+              </StyledView>
+            ) : (
+              <StyledView className="rounded-2xl border border-dashed border-border bg-muted/20 px-4 py-5">
+                <StyledText className="text-center text-sm leading-5 text-muted-foreground">
+                  No identity verification records were found for this account.
+                </StyledText>
+              </StyledView>
+            )}
+          </StyledView>
+        )}
       </StyledView>
+
+      <Modal
+        visible={confirmOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setConfirmOpen(false)}
+      >
+        <StyledView className="flex-1 items-center justify-center bg-black/40 px-5">
+          <Pressable
+            style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 }}
+            onPress={() => setConfirmOpen(false)}
+            accessibilityLabel="Close save confirmation"
+          />
+          <StyledView
+            className="w-full max-w-[400px] rounded-2xl border border-border bg-background p-5"
+            accessibilityRole="alert"
+          >
+            <StyledText className="text-xl font-semibold text-foreground">
+              Save changes?
+            </StyledText>
+            <StyledText className="mt-2 text-[15px] leading-6 text-muted-foreground">
+              Are you sure you want to update your personal information?
+            </StyledText>
+            <StyledView className="mt-5 flex-row justify-between gap-3">
+              <Button
+                variant="outline"
+                className="flex-1"
+                onPress={() => setConfirmOpen(false)}
+              >
+                Cancel
+              </Button>
+              <Button className="flex-1" onPress={confirmSave}>
+                Save
+              </Button>
+            </StyledView>
+          </StyledView>
+        </StyledView>
+      </Modal>
     </Screen>
   );
 }
