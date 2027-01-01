@@ -9,6 +9,7 @@ import { DetectionOverlay, markersFromEvent } from '@/components/shared/Detectio
 import { cn } from '@/lib/utils'
 import { detectionApi, type DetectionEvent } from '@/services/detectionApi'
 import { useDetectionFeed } from '@/hooks/useDetectionFeed'
+import { Skeleton } from '@/components/ui/Skeleton'
 
 function formatDateTime(value: Date) {
   return value.toLocaleString('en-PH', { timeZone: 'Asia/Manila', weekday: 'short', month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit' })
@@ -32,7 +33,7 @@ function isUsbSource(sourceType?: string) {
 
 export function LiveCameraMonitor() {
   const { data } = useApp()
-  const { detections, cameras: apiCameras, health } = useDetectionFeed({ pollMs: 4000, limit: 30 })
+  const { detections, cameras: apiCameras, health, loading } = useDetectionFeed({ pollMs: 4000, limit: 30 })
   const [cameraId, setCameraId] = useState('')
   const [now, setNow] = useState(new Date())
   const [isFullscreen, setIsFullscreen] = useState(false)
@@ -118,6 +119,33 @@ export function LiveCameraMonitor() {
     return undefined
   }, [latestDetection, imgSize])
 
+  if (loading && cameras.length === 0) {
+    return (
+      <Card className="overflow-hidden" aria-hidden="true">
+        <CardHeader className="gap-4 border-b border-slate-100 pb-4">
+          <div className="flex flex-1 flex-col gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <Skeleton className="h-5 w-56" />
+              <Skeleton className="h-6 w-28 rounded-full" />
+              <Skeleton className="h-6 w-28 rounded-full" />
+            </div>
+            <Skeleton className="h-4 w-44" />
+          </div>
+          <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row">
+            <Skeleton className="h-9 w-full rounded-md sm:w-[260px]" />
+            <div className="flex gap-2">
+              <Skeleton className="h-9 w-9 rounded-md" />
+              <Skeleton className="h-9 w-9 rounded-md" />
+            </div>
+          </div>
+        </CardHeader>
+        <CardContent className="p-2 sm:p-3">
+          <Skeleton className="aspect-video min-h-[280px] w-full rounded-xl sm:min-h-[360px] xl:min-h-[420px]" />
+        </CardContent>
+      </Card>
+    )
+  }
+
   return (
     <Card className="overflow-hidden">
       <CardHeader className="gap-4 border-b border-slate-100 pb-4">
@@ -182,8 +210,8 @@ export function LiveCameraMonitor() {
                   }}
                 />
                 {!frameLoaded && !frameError && (
-                  <div className="absolute inset-0 flex items-center justify-center text-slate-300 text-sm">
-                    <RefreshCw className="mr-2 h-4 w-4 animate-spin" /> Loading camera frame...
+                  <div className="absolute inset-0 flex items-center justify-center bg-slate-900/60" aria-hidden="true">
+                    <Skeleton className="h-4 w-40 bg-slate-700/80" />
                   </div>
                 )}
               </>

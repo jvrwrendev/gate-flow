@@ -2,7 +2,7 @@ import http from 'node:http';
 import { URL } from 'node:url';
 import { assertRoboflowStartupConfig, env, roboflowComponentStatus } from './config/env.ts';
 import { seedIfEmpty, getSetting, setSetting, listModels, listGates } from './services/store.ts';
-import { sendJson, sendBuffer, readJsonBody, getAuthToken } from './utils/http.ts';
+import { sendJson, sendBuffer, readJsonBody } from './utils/http.ts';
 import { getInferenceProvider } from './services/inference/index.ts';
 import { clearSessionDetections, detectFromImage, getDetectionEvent, getSessionDetectionCount, inferCameraDirection, listDetectionEvents } from './services/detection/VehicleDetectionService.ts';
 import { ensureCaptureStorage, readCaptureImage, deleteCaptureImages } from './services/detection/CaptureStorageService.ts';
@@ -13,6 +13,9 @@ import { startCameraPolling } from './services/camera/CameraPollingService.ts';
 import { hasSupabaseDetectionsConfig } from './services/supabase.ts';
 import { submitRegistration, RegistrationError } from './services/registration/RegistrationService.ts';
 import { recognizeVehiclePlate, PlateRecognitionError } from './services/registration/PlateRecognitionService.ts';
+import { getBearerToken, HttpError, requireAuthProfile } from './services/registration/RequestAuth.ts';
+import { handleVehicleRoutes } from './routes/vehicleRoutes.ts';
+import { handleVisitorPassRoutes } from './routes/visitorPassRoutes.ts';
 import { warmYolo11PlateDetector, shutdownYolo11PlateDetector } from './services/inference/Yolo11PlateDetectionService.ts';
 import { warmPaddleOcr, shutdownPaddleOcr } from './services/ocr/PaddleOcrService.ts';
 
@@ -74,10 +77,19 @@ function setCors(req: http.IncomingMessage, res: http.ServerResponse) {
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-API-Key');
 }
 
-function requireAuth(req: http.IncomingMessage): boolean {
+async function requireAuth(req: http.IncomingMessage): Promise<boolean> {
   if (!API_ACCESS_TOKEN) return true; // dev mode if not configured
-  const token = getAuthToken(req);
-  return token === API_ACCESS_TOKEN;
+  const apiKey = req.headers['x-api-key'];
+  if (typeof apiKey === 'string' && apiKey.trim() === API_ACCESS_TOKEN) return true;
+  const bearer = getBearerToken(req);
+  if (bearer === API_ACCESS_TOKEN) return true;
+  if (!bearer) return false;
+  try {
+    await requireAuthProfile(req);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function notFound(res: http.ServerResponse) { sendJson(res, 404, { error: 'Not found' }); }
@@ -173,9 +185,12 @@ async function handler(req: http.IncomingMessage, res: http.ServerResponse) {
       }
     }
 
-    if (pathname.startsWith('/api/') && !requireAuth(req)) {
+    if (pathname.startsWith('/api/') && !(await requireAuth(req))) {
       return sendJson(res, 401, { error: 'Unauthorized' });
     }
+
+    if (await handleVehicleRoutes(req, res, pathname, method, url)) return;
+    if (await handleVisitorPassRoutes(req, res, pathname, method, url)) return;
 
     // Persisted capture images (authenticated; only files referenced by a saved detection row are served).
     const imageMatch = pathname.match(/^\/api\/detections\/([^/]+)\/image\/(frame|vehicle|plate)$/);
@@ -431,6 +446,9 @@ async function handler(req: http.IncomingMessage, res: http.ServerResponse) {
 
     return notFound(res);
   } catch (e: any) {
+    if (e instanceof HttpError) {
+      return sendJson(res, e.status, { error: e.message });
+    }
     const msg = e?.message || 'Internal server error';
     const status = msg === 'Unauthorized' ? 401 : msg.includes('not configured') ? 400 : msg.includes('not found') ? 404 : 500;
     // Do not leak secrets; errors are normalized.

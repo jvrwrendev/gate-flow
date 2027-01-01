@@ -1,13 +1,15 @@
-import { useCallback } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { StyledView, StyledText } from '@/src/components/ui/core';
 import { Button } from '@/src/components/ui/button';
 import { Card, CardContent } from '@/src/components/ui/card';
 import { Screen } from '@/src/components/layout/screen';
 import { ScreenHeader } from '@/src/components/layout/screen-header';
-import { LoadingSkeleton } from '@/src/components/layout/loading-skeleton';
+import { VisitorDetailSkeleton } from '@/src/components/layout/screen-skeletons';
+import { FadeInView } from '@/src/components/ui/skeleton';
 import { ErrorState } from '@/src/components/layout/error-state';
 import { StatusPill } from '@/src/components/shared/status-pill';
+import { TopToast } from '@/src/components/shared/top-toast';
 import { useAsyncData } from '@/src/hooks/useAsyncData';
 import { useAuth } from '@/src/context/AuthContext';
 import * as visitorsService from '@/src/services/visitors';
@@ -16,13 +18,19 @@ import { formatDateTime } from '@/src/lib/formatters';
 import { Users } from 'lucide-react-native';
 
 export default function VisitorPassDetailScreen() {
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const { id, saved } = useLocalSearchParams<{ id: string; saved?: string }>();
   const router = useRouter();
   const { user } = useAuth();
+  const [savedToast, setSavedToast] = useState(false);
+  const savedAction = Array.isArray(saved) ? saved[0] : saved;
 
   const { data: pass, loading, error, refetch } = useAsyncData<VisitorPass>({
     fetcher: useCallback(() => visitorsService.getVisitorPass(id), [id]),
   });
+
+  useEffect(() => {
+    if (savedAction === 'submitted') setSavedToast(true);
+  }, [savedAction]);
 
   useFocusEffect(
     useCallback(() => {
@@ -30,15 +38,15 @@ export default function VisitorPassDetailScreen() {
     }, [])
   );
 
-  if (loading || !pass) {
+  if (loading && !pass) {
     return (
-      <Screen>
-        <LoadingSkeleton count={3} />
+      <Screen scroll className="bg-surface">
+        <VisitorDetailSkeleton />
       </Screen>
     );
   }
 
-  if (error || pass.hostUserId !== user?.id) {
+  if (error || !pass || pass.hostUserId !== user?.id) {
     return (
       <Screen>
         <ErrorState message={error instanceof Error ? error.message : error || 'You do not have access to this visitor pass.'} onRetry={refetch} />
@@ -47,7 +55,22 @@ export default function VisitorPassDetailScreen() {
   }
 
   return (
-    <Screen scroll>
+    <Screen
+      scroll
+      className="bg-surface"
+      toast={
+        <TopToast
+          visible={savedToast}
+          title="Request submitted"
+          message="Your visitor pass request has been sent for approval."
+          onDismiss={() => {
+            setSavedToast(false);
+            router.setParams({ saved: '' });
+          }}
+        />
+      }
+    >
+      <FadeInView>
       <StyledView className="px-5 pt-4">
         <ScreenHeader title="Visitor pass details" subtitle="Review visitor access information" showBack className="mb-5" />
 
@@ -86,6 +109,7 @@ export default function VisitorPassDetailScreen() {
           Back to visitor passes
         </Button>
       </StyledView>
+      </FadeInView>
     </Screen>
   );
 }

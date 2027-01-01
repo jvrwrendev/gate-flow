@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { ArrowLeft, CheckCircle2, Clock3, MoreVertical, QrCode, XCircle } from 'lucide-react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { useApp } from '@/context/AppContext'
@@ -12,22 +12,35 @@ import { Dropdown, DropdownItem, DropdownSeparator } from '@/components/ui/Dropd
 import { Field, Textarea } from '@/components/ui/Field'
 import { PageHeader } from '@/components/shared/PageHeader'
 import { DetailField, DetailGrid, DetailSection } from '@/components/shared/DetailField'
+import { VehicleImage } from '@/components/shared/VehicleImage'
+import { DetailPageSkeleton } from '@/components/shared/PageSkeletons'
+import { applyVisitorPassAction } from '@/services/visitorPasses'
+
+type ActionValue = 'approve' | 'reject' | 'review' | 'complete'
 
 export function VisitorApplicationDetails() {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
-  const { data } = useApp()
+  const { data, refreshRegistrationData, registrationLoading } = useApp()
   const { toast } = useToast()
   const { can } = usePermissions()
-  const canManageAny = can('visitorApplications:manage') || can('visitorApplications:verify') || can('visitorApplications:approve') || can('visitorApplications:reject')
   const canReview = can('visitorApplications:manage') || can('visitorApplications:verify')
   const canApprove = can('visitorApplications:manage') || can('visitorApplications:approve')
   const canRejectAction = can('visitorApplications:manage') || can('visitorApplications:reject')
-  const canManage = canManageAny
-  const [confirm, setConfirm] = useState<'approve' | 'reject' | 'review' | 'complete' | null>(null)
+  const canComplete = can('visitorApplications:manage')
+  const [confirm, setConfirm] = useState<ActionValue | null>(null)
   const [remarks, setRemarks] = useState('')
+  const [busy, setBusy] = useState(false)
 
   const app = useMemo(() => data.visitorApplications.find(a => a.id === id), [data.visitorApplications, id])
+
+  useEffect(() => {
+    void refreshRegistrationData()
+  }, [refreshRegistrationData])
+
+  if (!app && registrationLoading) {
+    return <DetailPageSkeleton showImage fields={12} />
+  }
 
   if (!app) {
     return <div className="space-y-5">
@@ -36,21 +49,40 @@ export function VisitorApplicationDetails() {
     </div>
   }
 
-  const act = () => {
+  const act = async () => {
     if (!confirm) return
-    if ((confirm === 'review' && !canReview) || (confirm === 'approve' && !canApprove) || (confirm === 'reject' && !canRejectAction) || (confirm === 'complete' && !canManage)) {
+    if ((confirm === 'review' && !canReview) || (confirm === 'approve' && !canApprove) || (confirm === 'reject' && !canRejectAction) || (confirm === 'complete' && !canComplete)) {
       toast('Permission denied', 'error', 'You are not authorized to perform this action.')
-      setConfirm(null)
       return
     }
-    toast('Not available in this client', 'info', `Visitor application ${app.reference} was not updated: no visitor-applications backend API is connected.`)
-    setConfirm(null)
-    setRemarks('')
+    const note = remarks.trim()
+    if (confirm === 'reject' && note.length < 2) {
+      toast('Rejection reason required', 'error', 'Enter a short reason before rejecting.')
+      return
+    }
+    setBusy(true)
+    try {
+      await applyVisitorPassAction(app.id, confirm, note || undefined)
+      await refreshRegistrationData()
+      const labels: Record<ActionValue, string> = {
+        approve: 'Visitor application approved',
+        reject: 'Visitor application rejected',
+        review: 'Visitor application marked under review',
+        complete: 'Visitor application completed',
+      }
+      toast(labels[confirm], 'success')
+      setConfirm(null)
+      setRemarks('')
+    } catch (error: any) {
+      toast('Unable to update application', 'error', error?.message || 'Please try again.')
+    } finally {
+      setBusy(false)
+    }
   }
 
   const actionMeta = {
-    approve: { title: 'Approve application', desc: 'Add remarks before approving. A temporary visitor pass will be generated.', label: 'Approve', variant: 'success' as const },
-    reject: { title: 'Reject application', desc: 'Provide an optional rejection reason.', label: 'Reject', variant: 'destructive' as const },
+    approve: { title: 'Approve application', desc: 'Add remarks before approving this visitor pass request.', label: 'Approve', variant: 'success' as const },
+    reject: { title: 'Reject application', desc: 'Provide a reason for rejecting this request.', label: 'Reject', variant: 'destructive' as const },
     review: { title: 'Mark under review', desc: 'Add remarks before marking this application as under review.', label: 'Mark Under Review', variant: 'default' as const },
     complete: { title: 'Mark completed', desc: 'Add remarks before closing this visit.', label: 'Mark Completed', variant: 'default' as const },
   }
@@ -65,8 +97,8 @@ export function VisitorApplicationDetails() {
         <Button variant="destructive" disabled={!canRejectAction || !(app.status === 'Pending' || app.status === 'Under Review')} onClick={() => setConfirm('reject')}><XCircle className="h-4 w-4" />Reject</Button>
         <Dropdown trigger={<Button size="icon" variant="ghost" aria-label="More actions" title="More actions"><MoreVertical className="h-4 w-4" /></Button>}>
           {canReview && app.status === 'Pending' && <DropdownItem onSelect={() => setConfirm('review')}><Clock3 className="h-4 w-4" />Mark Under Review</DropdownItem>}
-          {canManage && app.status === 'Approved' && <DropdownItem onSelect={() => setConfirm('complete')}><CheckCircle2 className="h-4 w-4" />Mark Completed</DropdownItem>}
-          {(canReview && app.status === 'Pending' || canManage && app.status === 'Approved') && <DropdownSeparator />}
+          {canComplete && app.status === 'Approved' && <DropdownItem onSelect={() => setConfirm('complete')}><CheckCircle2 className="h-4 w-4" />Mark Completed</DropdownItem>}
+          {(canReview && app.status === 'Pending' || canComplete && app.status === 'Approved') && <DropdownSeparator />}
           <DropdownItem onSelect={() => navigate('/visitor-applications')}><ArrowLeft className="h-4 w-4" />Back</DropdownItem>
         </Dropdown>
       </div>}
@@ -79,7 +111,7 @@ export function VisitorApplicationDetails() {
           <CardContent className="space-y-3">
             <div className="rounded-md border border-slate-200 bg-slate-50 p-3">
               <p className="text-xs font-medium uppercase tracking-wide text-slate-500">Pass Reference</p>
-              <p className="mt-1 font-mono font-semibold text-slate-900">{app.passReference || 'Not generated'}</p>
+              <p className="mt-1 font-mono font-semibold text-slate-900">{app.reference}</p>
             </div>
             <div className="rounded-md border border-slate-200 bg-slate-50 p-3">
               <p className="text-xs font-medium uppercase tracking-wide text-slate-500">QR / Plate Verification</p>
@@ -137,6 +169,13 @@ export function VisitorApplicationDetails() {
         <Card>
           <CardHeader><CardTitle>Vehicle & Visit Schedule</CardTitle></CardHeader>
           <CardContent>
+            <VehicleImage
+              src={app.vehiclePhotoUrl}
+              type={app.vehicleType}
+              color={app.vehicleColor}
+              neutral
+              className="mb-4 aspect-video w-full max-w-md"
+            />
             <DetailGrid>
               <DetailField label="Vehicle Plate" value={app.vehiclePlate} mono />
               <DetailField label="Vehicle Type" value={app.vehicleType} />
@@ -146,8 +185,6 @@ export function VisitorApplicationDetails() {
               <DetailField label="Visit End" value={new Date(app.visitEnd).toLocaleString('en-PH', { timeZone: 'Asia/Manila' })} />
               <DetailField label="Submitted" value={new Date(app.submittedAt).toLocaleString('en-PH', { timeZone: 'Asia/Manila' })} />
               <DetailField label="Reviewed" value={app.reviewedAt ? new Date(app.reviewedAt).toLocaleString('en-PH', { timeZone: 'Asia/Manila' }) : '—'} />
-              <DetailField label="Entry Recorded" value={app.entryRecordedAt ? new Date(app.entryRecordedAt).toLocaleString('en-PH', { timeZone: 'Asia/Manila' }) : '—'} />
-              <DetailField label="Exit Recorded" value={app.exitRecordedAt ? new Date(app.exitRecordedAt).toLocaleString('en-PH', { timeZone: 'Asia/Manila' }) : '—'} />
               <DetailField label="Remarks" value={app.remarks || '—'} className="sm:col-span-2" />
               <DetailField label="Rejection Reason" value={app.rejectionReason || '—'} className="sm:col-span-2" />
             </DetailGrid>
@@ -156,15 +193,15 @@ export function VisitorApplicationDetails() {
       </div>
     </div>
 
-    <Dialog open={!!confirm} onOpenChange={(open) => !open && setConfirm(null)}>
+    <Dialog open={!!confirm} onOpenChange={(open) => { if (!open && !busy) { setConfirm(null); setRemarks('') } }}>
       <DialogContent title={confirm ? actionMeta[confirm].title : ''} description={confirm ? actionMeta[confirm].desc : ''}>
         <div className="space-y-4 p-6">
-          <Field label={confirm === 'reject' ? 'Rejection reason (optional)' : 'Remarks'}>
+          <Field label={confirm === 'reject' ? 'Rejection reason' : 'Remarks'}>
             <Textarea value={remarks} onChange={e => setRemarks(e.target.value)} placeholder={confirm === 'reject' ? 'Enter rejection reason...' : 'Enter remarks...'} />
           </Field>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setConfirm(null)}>Cancel</Button>
-            <Button variant={confirm ? actionMeta[confirm].variant : 'default'} onClick={act}>{confirm ? actionMeta[confirm].label : 'Confirm'}</Button>
+            <Button variant="outline" disabled={busy} onClick={() => { setConfirm(null); setRemarks('') }}>Cancel</Button>
+            <Button variant={confirm ? actionMeta[confirm].variant : 'default'} loading={busy} onClick={() => void act()}>{confirm ? actionMeta[confirm].label : 'Confirm'}</Button>
           </DialogFooter>
         </div>
       </DialogContent>

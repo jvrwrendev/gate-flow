@@ -7,12 +7,17 @@ import { Button } from '@/components/ui/Button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card'
 import { PageHeader } from '@/components/shared/PageHeader'
 import { DetailField, DetailGrid, DetailSection } from '@/components/shared/DetailField'
+import { DetailPageSkeleton } from '@/components/shared/PageSkeletons'
 
 export function AIModelDetails() {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
-  const { data } = useApp()
+  const { data, infrastructureLoading } = useApp()
   const model = useMemo(() => data.models.find(m => m.id === id), [data.models, id])
+
+  if (!model && infrastructureLoading) {
+    return <DetailPageSkeleton fields={11} />
+  }
 
   if (!model) {
     return (

@@ -4,7 +4,8 @@ import { StyledView, StyledText, StyledPressable } from '@/src/components/ui/cor
 import { Card } from '@/src/components/ui/card';
 import { Screen } from '@/src/components/layout/screen';
 import { ScreenHeader } from '@/src/components/layout/screen-header';
-import { LoadingSkeleton } from '@/src/components/layout/loading-skeleton';
+import { HistorySkeleton } from '@/src/components/layout/screen-skeletons';
+import { FadeInView } from '@/src/components/ui/skeleton';
 import { ErrorState } from '@/src/components/layout/error-state';
 import { EmptyState } from '@/src/components/layout/empty-state';
 import { AccessLogItem } from '@/src/components/shared/access-log-item';
@@ -36,8 +37,8 @@ export default function HistoryScreen() {
 
   if (loading && !logs) {
     return (
-      <Screen>
-        <LoadingSkeleton count={5} />
+      <Screen scroll>
+        <HistorySkeleton />
       </Screen>
     );
   }
@@ -56,6 +57,7 @@ export default function HistoryScreen() {
 
   return (
     <Screen scroll>
+      <FadeInView>
       <StyledView className="gap-5 px-5 pt-4">
         <ScreenHeader title="Access History" subtitle="Track vehicle entries and exits" />
 
@@ -98,6 +100,7 @@ export default function HistoryScreen() {
           </StyledView>
         )}
       </StyledView>
+      </FadeInView>
     </Screen>
   );
 }

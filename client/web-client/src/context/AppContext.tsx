@@ -1,10 +1,12 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { AIModel, AppData, Camera, Gate, SystemSettings } from '@/types'
 import { SESSION_EVENT, clearSession, getCurrentSessionUser, getSession, setSession } from '@/auth/session'
 import { DEFAULT_ROLE_PERMISSIONS } from '@/auth/permissions'
 import { detectionApi, type AiModelRow, type CameraRuntime } from '@/services/detectionApi'
 import { supabase } from '@/services/supabase'
 import { fetchProfiles, signOutSupabase } from '@/services/users'
+import { fetchAdminOwners, fetchAdminVehicles, mapApplication, mapVehicle } from '@/services/vehicles'
+import { fetchAdminVisitorPasses, mapVisitorApplication } from '@/services/visitorPasses'
 
 const LEGACY_STORAGE_KEYS = ['gatevision.dashboard.v1', 'gatevision.dashboard.v2']
 const RBAC_VERSION = 2
@@ -116,8 +118,11 @@ interface AppContextValue {
   audit: (action: string, module: string, details: string, result?: 'Success' | 'Failed', targetId?: string) => void
   profilesLoading: boolean
   profilesError: string | null
+  infrastructureLoading: boolean
+  registrationLoading: boolean
   refreshProfiles: () => Promise<void>
   refreshInfrastructure: () => Promise<void>
+  refreshRegistrationData: () => Promise<void>
 }
 
 const AppContext = createContext<AppContextValue | null>(null)
@@ -127,8 +132,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
     purgeLegacyStorage()
     return createEmptyData()
   })
-  const [profilesLoading, setProfilesLoading] = useState(false)
+  const [profilesLoading, setProfilesLoading] = useState(() => Boolean(getCurrentSessionUser()))
   const [profilesError, setProfilesError] = useState<string | null>(null)
+  const [infrastructureLoading, setInfrastructureLoading] = useState(() => Boolean(getCurrentSessionUser()))
+  const [registrationLoading, setRegistrationLoading] = useState(() => Boolean(getCurrentSessionUser()))
+  const infrastructureLoadedRef = useRef(false)
+  const registrationLoadedRef = useRef(false)
 
   const loadProfiles = useCallback(async () => {
     setProfilesLoading(true)
@@ -169,53 +178,111 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const refreshProfiles = useCallback(async () => {
     if (!supabase) {
       setProfilesError('Supabase is not configured. Set SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY in client/web-client/.env.')
+      setProfilesLoading(false)
       return
     }
     try {
       const { data: { session } } = await supabase.auth.getSession()
-      if (!session) return
+      if (!session) {
+        setProfilesLoading(false)
+        return
+      }
       await loadProfiles()
     } catch (error: any) {
       setProfilesError(error?.message || 'Unable to read the Supabase session.')
+      setProfilesLoading(false)
     }
   }, [loadProfiles])
 
   const refreshInfrastructure = useCallback(async () => {
-    if (!getCurrentSessionUser()) return
-    const [gatesResult, camerasResult, modelsResult] = await Promise.allSettled([
-      detectionApi.gates(),
-      detectionApi.cameras(),
-      detectionApi.models(),
-    ])
-    const gates = gatesResult.status === 'fulfilled' && Array.isArray(gatesResult.value?.gates)
-      ? gatesResult.value.gates.map(gateFromApi)
-      : null
-    const cameras = camerasResult.status === 'fulfilled' && Array.isArray(camerasResult.value?.cameras)
-      ? camerasResult.value.cameras.map(cameraFromApi)
-      : null
-    const models = modelsResult.status === 'fulfilled' && Array.isArray(modelsResult.value?.models)
-      ? modelsResult.value.models.map(modelFromApi)
-      : null
-    if (gates === null && cameras === null && models === null) return
-    setData(prev => ({
-      ...prev,
-      gates: gates ?? prev.gates,
-      cameras: cameras ?? prev.cameras,
-      models: models ?? prev.models,
-    }))
+    if (!getCurrentSessionUser()) {
+      setInfrastructureLoading(false)
+      return
+    }
+    if (!infrastructureLoadedRef.current) setInfrastructureLoading(true)
+    try {
+      const [gatesResult, camerasResult, modelsResult] = await Promise.allSettled([
+        detectionApi.gates(),
+        detectionApi.cameras(),
+        detectionApi.models(),
+      ])
+      const gates = gatesResult.status === 'fulfilled' && Array.isArray(gatesResult.value?.gates)
+        ? gatesResult.value.gates.map(gateFromApi)
+        : null
+      const cameras = camerasResult.status === 'fulfilled' && Array.isArray(camerasResult.value?.cameras)
+        ? camerasResult.value.cameras.map(cameraFromApi)
+        : null
+      const models = modelsResult.status === 'fulfilled' && Array.isArray(modelsResult.value?.models)
+        ? modelsResult.value.models.map(modelFromApi)
+        : null
+      if (gates === null && cameras === null && models === null) return
+      infrastructureLoadedRef.current = true
+      setData(prev => ({
+        ...prev,
+        gates: gates ?? prev.gates,
+        cameras: cameras ?? prev.cameras,
+        models: models ?? prev.models,
+      }))
+    } finally {
+      setInfrastructureLoading(false)
+    }
+  }, [])
+
+  const refreshRegistrationData = useCallback(async () => {
+    if (!getCurrentSessionUser()) {
+      setRegistrationLoading(false)
+      return
+    }
+    if (!registrationLoadedRef.current) setRegistrationLoading(true)
+    try {
+      const [vehicleRows, visitorRows, ownerRows] = await Promise.all([
+        fetchAdminVehicles(),
+        fetchAdminVisitorPasses(),
+        fetchAdminOwners(),
+      ])
+      const vehicles = vehicleRows
+        .filter(row => row.status === 'approved' || row.status === 'suspended')
+        .map(mapVehicle)
+      const applications = vehicleRows
+        .filter(row => row.status !== 'suspended')
+        .map(mapApplication)
+      const visitorApplications = visitorRows.map(mapVisitorApplication)
+      const owners = ownerRows.map(owner => ({
+        id: owner.id,
+        name: owner.name,
+        email: owner.email,
+        phone: owner.phone,
+        address: '',
+        joined: owner.createdAt || '',
+        status: 'Active' as const,
+      }))
+      registrationLoadedRef.current = true
+      setData(prev => ({ ...prev, vehicles, applications, visitorApplications, owners }))
+    } catch {
+      // The active account may not have registration permissions, or the API may be offline.
+    } finally {
+      setRegistrationLoading(false)
+    }
   }, [])
 
   useEffect(() => {
     if (getCurrentSessionUser()) {
       void refreshProfiles()
       void refreshInfrastructure()
+      void refreshRegistrationData()
     }
 
     const onSessionChanged = () => {
       if (getCurrentSessionUser()) {
         void refreshProfiles()
         void refreshInfrastructure()
+        void refreshRegistrationData()
       } else {
+        infrastructureLoadedRef.current = false
+        registrationLoadedRef.current = false
+        setInfrastructureLoading(false)
+        setRegistrationLoading(false)
+        setProfilesLoading(false)
         setData(createEmptyData())
         setProfilesError(null)
       }
@@ -228,6 +295,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const { data: authData } = supabase.auth.onAuthStateChange((event, session) => {
         if (!session) {
           setData(prev => ({ ...prev, admins: [] }))
+          infrastructureLoadedRef.current = false
+          registrationLoadedRef.current = false
+          setInfrastructureLoading(false)
+          setRegistrationLoading(false)
+          setProfilesLoading(false)
           if (event === 'SIGNED_OUT' && getCurrentSessionUser()) clearSession()
           return
         }
@@ -243,7 +315,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       window.removeEventListener('storage', onSessionChanged)
       subscription?.unsubscribe()
     }
-  }, [loadProfiles, refreshInfrastructure, refreshProfiles])
+  }, [loadProfiles, refreshInfrastructure, refreshProfiles, refreshRegistrationData])
 
   const resetData = useCallback(() => setData(createEmptyData()), [])
 
@@ -274,9 +346,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
     audit,
     profilesLoading,
     profilesError,
+    infrastructureLoading,
+    registrationLoading,
     refreshProfiles,
     refreshInfrastructure,
-  }), [data, resetData, audit, profilesLoading, profilesError, refreshProfiles, refreshInfrastructure])
+    refreshRegistrationData,
+  }), [data, resetData, audit, profilesLoading, profilesError, infrastructureLoading, registrationLoading, refreshProfiles, refreshInfrastructure, refreshRegistrationData])
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>
 }

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { ImageOff } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { detectionApi } from '@/services/detectionApi'
+import { Skeleton } from '@/components/ui/Skeleton'
 
 // Authenticated capture images are fetched as blobs (an <img> tag cannot send the bearer token).
 // Cache object URLs per path so polling the history table does not repeatedly download images.
@@ -90,7 +91,7 @@ export function CaptureImage({
   }
 
   if (loading && !resolved) {
-    return <div className={cn('animate-pulse rounded border border-slate-200 bg-slate-100', className)} title={title || alt} aria-label={`Loading ${alt}`} />
+    return <Skeleton className={cn('rounded border border-slate-200', className)} title={title || alt} aria-label={`Loading ${alt}`} />
   }
 
   return (

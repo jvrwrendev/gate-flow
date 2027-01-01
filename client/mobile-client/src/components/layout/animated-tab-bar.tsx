@@ -123,10 +123,12 @@ export function AnimatedTabBar({ state, descriptors, navigation }: any) {
   const bottom = Math.max(insets.bottom, 10);
   const segmentList = segments as string[];
   const vehiclesIndex = segmentList.indexOf('vehicles');
-  const isVehicleRegistration =
-    vehiclesIndex !== -1 && segmentList[vehiclesIndex + 1]?.split('/')[0] === 'new';
+  const afterVehicles = vehiclesIndex !== -1 ? segmentList.slice(vehiclesIndex + 1) : [];
+  const isVehicleForm =
+    afterVehicles[0]?.split('/')[0] === 'new' ||
+    afterVehicles.some((segment) => segment === 'edit' || segment.split('/')[0] === 'edit');
 
-  if (isVehicleRegistration) {
+  if (isVehicleForm) {
     return null;
   }
 

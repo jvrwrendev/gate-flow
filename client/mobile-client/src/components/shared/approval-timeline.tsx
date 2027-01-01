@@ -25,27 +25,30 @@ const steps: ApprovalStep[] = [
   },
 ];
 
-const stepIndex: Record<ApprovalStep['status'] | 'REJECTED', number> = {
+const stepIndex: Record<ApprovalStep['status'], number> = {
   PENDING_VERIFICATION: 0,
   PENDING_APPROVAL: 1,
   APPROVED: 2,
   REJECTED: 1,
+  SUSPENDED: 2,
 };
 
 export function ApprovalTimeline({ vehicle }: ApprovalTimelineProps) {
   const current = stepIndex[vehicle.status] ?? 0;
   const isRejected = vehicle.status === 'REJECTED';
+  const isSuspended = vehicle.status === 'SUSPENDED';
 
   return (
     <StyledView className="gap-0">
       {steps.map((step, idx) => {
         const isCompleted = !isRejected && idx < current;
-        const isCurrent = !isRejected && idx === current;
+        const isCurrent = !isRejected && !isSuspended && idx === current;
         const isRejectedStep = isRejected && idx === 1;
-        const isPending = !isCompleted && !isCurrent && !isRejectedStep;
+        const isSuspendedStep = isSuspended && idx === steps.length - 1;
+        const isPending = !isCompleted && !isCurrent && !isRejectedStep && !isSuspendedStep;
         const isLast = idx === steps.length - 1;
 
-        const nodeClass = isRejectedStep
+        const nodeClass = isRejectedStep || isSuspendedStep
           ? 'border-destructive bg-destructive'
           : isCompleted || isCurrent
             ? 'border-primary bg-primary'
@@ -57,15 +60,21 @@ export function ApprovalTimeline({ vehicle }: ApprovalTimelineProps) {
             : 'bg-border';
 
         const title =
-          isRejectedStep ? 'Rejected' : isCurrent && step.status !== 'APPROVED' ? step.label : step.label;
+          isRejectedStep ? 'Rejected' : isSuspendedStep ? 'Suspended' : step.label;
         const description =
-          isRejectedStep && vehicle.rejectionReason ? vehicle.rejectionReason : step.description;
+          isRejectedStep && vehicle.rejectionReason
+            ? vehicle.rejectionReason
+            : isSuspendedStep && vehicle.rejectionReason
+              ? vehicle.rejectionReason
+              : isSuspendedStep
+                ? 'Vehicle access has been suspended by an administrator.'
+                : step.description;
 
         return (
           <StyledView key={step.status} className="flex-row gap-4">
             <StyledView className="items-center">
               <StyledView className={`h-10 w-10 items-center justify-center rounded-full border-2 ${nodeClass}`}>
-                {isRejectedStep ? (
+                {isRejectedStep || isSuspendedStep ? (
                   <X size={16} color="#ffffff" />
                 ) : isCompleted || (isCurrent && step.status === 'APPROVED') ? (
                   <Check size={16} color="#ffffff" />
@@ -99,6 +108,11 @@ export function ApprovalTimeline({ vehicle }: ApprovalTimelineProps) {
                     <StyledText className="text-[12px] font-medium text-destructive">Action needed</StyledText>
                   </StyledView>
                 ) : null}
+                {isSuspendedStep ? (
+                  <StyledView className="rounded-full bg-destructive/10 px-2.5 py-1">
+                    <StyledText className="text-[12px] font-medium text-destructive">Suspended</StyledText>
+                  </StyledView>
+                ) : null}
                 {isCompleted ? (
                   <StyledView className="rounded-full bg-success/10 px-2.5 py-1">
                     <StyledText className="text-[12px] font-medium text-success">Completed</StyledText>
@@ -108,7 +122,7 @@ export function ApprovalTimeline({ vehicle }: ApprovalTimelineProps) {
 
               <StyledText
                 className={`mt-1 text-[14px] leading-6 ${
-                  isRejectedStep ? 'text-foreground' : 'text-muted-foreground'
+                  isRejectedStep || isSuspendedStep ? 'text-foreground' : 'text-muted-foreground'
                 }`}
               >
                 {description}
@@ -120,19 +134,19 @@ export function ApprovalTimeline({ vehicle }: ApprovalTimelineProps) {
                 </StyledText>
               ) : null}
 
-              {isRejectedStep && vehicle.reviewedAt ? (
+              {(isRejectedStep || isSuspendedStep) && vehicle.reviewedAt ? (
                 <StyledText className="mt-2 text-[13px] text-muted-foreground">
                   Reviewed {formatDateTime(vehicle.reviewedAt)}
                 </StyledText>
               ) : null}
 
-              {!isRejected && isCurrent && vehicle.reviewedAt && step.status !== 'PENDING_VERIFICATION' ? (
+              {!isRejected && !isSuspended && isCurrent && vehicle.reviewedAt && step.status !== 'PENDING_VERIFICATION' ? (
                 <StyledText className="mt-2 text-[13px] text-muted-foreground">
                   Updated {formatDateTime(vehicle.reviewedAt)}
                 </StyledText>
               ) : null}
 
-              {!isRejected && step.status === 'APPROVED' && vehicle.status === 'APPROVED' && vehicle.reviewedAt ? (
+              {!isRejected && !isSuspended && step.status === 'APPROVED' && vehicle.status === 'APPROVED' && vehicle.reviewedAt ? (
                 <StyledText className="mt-2 text-[13px] text-muted-foreground">
                   Approved {formatDateTime(vehicle.reviewedAt)}
                 </StyledText>

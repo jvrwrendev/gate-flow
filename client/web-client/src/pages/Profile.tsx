@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/Button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card'
 import { Field, Input } from '@/components/ui/Field'
 import { PageHeader } from '@/components/shared/PageHeader'
+import { SkeletonProfile } from '@/components/ui/Skeleton'
 import { getSession, setSession } from '@/auth/session'
 import { requestPasswordReset, updateOwnProfile } from '@/services/users'
 
@@ -23,7 +24,7 @@ function formatDate(value?: string) {
 }
 
 export function Profile() {
-  const { data, setData, audit, refreshProfiles } = useApp()
+  const { data, setData, audit, refreshProfiles, profilesLoading } = useApp()
   const { user } = usePermissions()
   const { toast } = useToast()
   const admin = useMemo(() => data.admins.find(item => item.id === user?.id), [data.admins, user?.id])
@@ -90,6 +91,15 @@ export function Profile() {
     } finally {
       setSendingReset(false)
     }
+  }
+
+  if (profilesLoading && !admin) {
+    return (
+      <div className="space-y-5">
+        <PageHeader title="Profile" description="Manage your GATEGUARD administrator profile." />
+        <SkeletonProfile className="animate-fade-in" />
+      </div>
+    )
   }
 
   return <div className="space-y-5">

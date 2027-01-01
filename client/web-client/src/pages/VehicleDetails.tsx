@@ -1,5 +1,5 @@
 import { ArrowLeft } from 'lucide-react'
-import { useMemo } from 'react'
+import { useEffect, useMemo } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { useApp } from '@/context/AppContext'
 import { Badge } from '@/components/ui/Badge'
@@ -8,12 +8,21 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card'
 import { PageHeader } from '@/components/shared/PageHeader'
 import { VehicleImage } from '@/components/shared/VehicleImage'
 import { DetailField, DetailGrid, DetailSection } from '@/components/shared/DetailField'
+import { DetailPageSkeleton } from '@/components/shared/PageSkeletons'
 
 export function VehicleDetails() {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
-  const { data } = useApp()
+  const { data, refreshRegistrationData, registrationLoading } = useApp()
   const vehicle = useMemo(() => data.vehicles.find(v => v.id === id), [data.vehicles, id])
+
+  useEffect(() => {
+    void refreshRegistrationData()
+  }, [refreshRegistrationData])
+
+  if (!vehicle && registrationLoading) {
+    return <DetailPageSkeleton showImage fields={9} />
+  }
 
   if (!vehicle) {
     return (
@@ -41,7 +50,7 @@ export function VehicleDetails() {
         <Card>
           <CardHeader><CardTitle>Vehicle Preview</CardTitle></CardHeader>
           <CardContent>
-            <VehicleImage type={vehicle.type} color={vehicle.color} neutral className="aspect-[4/3] w-full" />
+            <VehicleImage src={vehicle.photoUrl} type={vehicle.type} color={vehicle.color} neutral className="aspect-[4/3] w-full" />
           </CardContent>
         </Card>
 
@@ -53,6 +62,7 @@ export function VehicleDetails() {
                 <DetailGrid>
                   <DetailField label="Plate Number" value={vehicle.plate} mono />
                   <DetailField label="Vehicle Type" value={vehicle.type} />
+                  <DetailField label="Brand" value={vehicle.brand || '—'} />
                   <DetailField label="Model" value={vehicle.model} />
                   <DetailField label="Color" value={vehicle.color} />
                   <DetailField label="Authorization" value={<Badge value={vehicle.status} />} />

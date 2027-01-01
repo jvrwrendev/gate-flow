@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { CheckCircle2, Clock3, Eye, MoreVertical, Search, XCircle } from 'lucide-react'
 import { useApp } from '@/context/AppContext'
@@ -12,26 +12,32 @@ import { Dialog, DialogContent, DialogFooter } from '@/components/ui/Dialog'
 import { Dropdown, DropdownItem, DropdownSeparator } from '@/components/ui/Dropdown'
 import { Field, Input, Select, Textarea } from '@/components/ui/Field'
 import { PageHeader } from '@/components/shared/PageHeader'
-import type { VisitorApplication, VisitorApplicationStatus } from '@/types'
+import { applyVisitorPassAction } from '@/services/visitorPasses'
+import type { VisitorApplicationStatus } from '@/types'
 
 const STATUS_TABS: VisitorApplicationStatus[] = ['Pending', 'Under Review', 'Approved', 'Rejected', 'Completed', 'Expired']
 const TABS = ['All', ...STATUS_TABS] as const
 type TabValue = typeof TABS[number]
+type ActionValue = 'approve' | 'reject' | 'review' | 'complete'
 
 export function VisitorApplications() {
   const navigate = useNavigate()
-  const { data } = useApp()
+  const { data, refreshRegistrationData, registrationLoading } = useApp()
   const { toast } = useToast()
   const { can } = usePermissions()
-  const canManageAny = can('visitorApplications:manage') || can('visitorApplications:verify') || can('visitorApplications:approve') || can('visitorApplications:reject')
   const canReview = can('visitorApplications:manage') || can('visitorApplications:verify')
   const canApprove = can('visitorApplications:manage') || can('visitorApplications:approve')
   const canReject = can('visitorApplications:manage') || can('visitorApplications:reject')
-  const canManage = canManageAny
+  const canComplete = can('visitorApplications:manage')
   const [tab, setTab] = useState<TabValue>('All')
   const [search, setSearch] = useState('')
-  const [confirm, setConfirm] = useState<{ id: string; action: 'approve' | 'reject' | 'review' | 'complete' } | null>(null)
+  const [confirm, setConfirm] = useState<{ id: string; action: ActionValue } | null>(null)
   const [remarks, setRemarks] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  useEffect(() => {
+    void refreshRegistrationData()
+  }, [refreshRegistrationData])
 
   const filtered = useMemo(() => {
     const q = search.toLowerCase()
@@ -47,43 +53,42 @@ export function VisitorApplications() {
     return map
   }, [data.visitorApplications])
 
-  const markUnderReview = (app: VisitorApplication, _note: string) => {
-    if (!canReview) { toast('Permission denied', 'error'); return }
-    toast('Not available in this client', 'info', `Visitor application ${app.reference} was not marked under review: no visitor-applications backend API is connected.`)
-  }
-
-  const approve = (app: VisitorApplication, _note: string) => {
-    if (!canApprove) { toast('Permission denied', 'error'); return }
-    toast('Not available in this client', 'info', `Visitor application ${app.reference} was not approved: no visitor-applications backend API is connected.`)
-  }
-
-  const reject = (app: VisitorApplication, _reason: string) => {
-    if (!canReject) { toast('Permission denied', 'error'); return }
-    toast('Not available in this client', 'info', `Visitor application ${app.reference} was not rejected: no visitor-applications backend API is connected.`)
-  }
-
-  const complete = (app: VisitorApplication, _note: string) => {
-    if (!canManage) { toast('Permission denied', 'error'); return }
-    toast('Not available in this client', 'info', `Visitor application ${app.reference} was not marked completed: no visitor-applications backend API is connected.`)
-  }
-
-  const confirmAction = () => {
+  const confirmAction = async () => {
     if (!confirm) return
-    const app = data.visitorApplications.find(a => a.id === confirm.id)
-    if (!app) { setConfirm(null); return }
-    if (confirm.action === 'approve') approve(app, remarks)
-    if (confirm.action === 'reject') reject(app, remarks)
-    if (confirm.action === 'review') markUnderReview(app, remarks)
-    if (confirm.action === 'complete') complete(app, remarks)
-    setConfirm(null)
-    setRemarks('')
+    if (confirm.action === 'review' && !canReview) { toast('Permission denied', 'error'); return }
+    if (confirm.action === 'approve' && !canApprove) { toast('Permission denied', 'error'); return }
+    if (confirm.action === 'reject' && !canReject) { toast('Permission denied', 'error'); return }
+    if (confirm.action === 'complete' && !canComplete) { toast('Permission denied', 'error'); return }
+    const note = remarks.trim()
+    if (confirm.action === 'reject' && note.length < 2) {
+      toast('Rejection reason required', 'error', 'Enter a short reason before rejecting.')
+      return
+    }
+    setBusy(true)
+    try {
+      await applyVisitorPassAction(confirm.id, confirm.action, note || undefined)
+      await refreshRegistrationData()
+      const labels: Record<ActionValue, string> = {
+        approve: 'Visitor pass approved',
+        reject: 'Visitor pass rejected',
+        review: 'Visitor pass marked under review',
+        complete: 'Visitor pass completed',
+      }
+      toast(labels[confirm.action], 'success')
+      setConfirm(null)
+      setRemarks('')
+    } catch (error: any) {
+      toast('Unable to update visitor pass', 'error', error?.message || 'Please try again.')
+    } finally {
+      setBusy(false)
+    }
   }
 
   const actionLabel = { approve: 'Approve', reject: 'Reject', review: 'Mark Under Review', complete: 'Mark Completed' } as const
   const actionVariant = { approve: 'success', reject: 'destructive', review: 'default', complete: 'default' } as const
 
   return <div className="space-y-5">
-    <PageHeader title="Visitor Applications" description="Visitor access requests submitted from the GATEGUARD mobile application (read-only until the backend API is connected)." />
+    <PageHeader title="Visitor Applications" description="Review and process visitor access requests submitted from the GATEGUARD mobile application." />
     <Card><CardContent className="space-y-4">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="w-full sm:w-56">
@@ -96,7 +101,7 @@ export function VisitorApplications() {
         </div>
         <div className="relative w-full max-w-sm"><Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" /><Input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search visitor, reference, plate..." className="pl-9" /></div>
       </div>
-      <DataTable data={filtered} onRowClick={a => navigate(`/visitor-applications/${a.id}`)} emptyTitle="No visitor applications found" emptyDescription="Visitor applications are read-only until a visitor-applications backend API is connected." columns={[
+      <DataTable data={filtered} loading={registrationLoading} onRowClick={a => navigate(`/visitor-applications/${a.id}`)} emptyTitle="No visitor applications found" emptyDescription="Visitor pass requests submitted from the mobile app will appear here." columns={[
         { key: 'reference', header: 'Reference', render: a => <span className="font-mono font-semibold">{a.reference}</span>, value: a => a.reference },
         { key: 'visitor', header: 'Visitor', render: a => <div><p className="font-medium">{a.visitorName}</p><p className="text-xs text-slate-500">{a.visitorPhone || a.visitorEmail || '—'}</p></div>, value: a => a.visitorName },
         { key: 'requestedBy', header: 'Requested By', render: a => <div><p className="font-medium">{a.requestedByName}</p><p className="text-xs text-slate-500">{a.requestedByEmail}</p></div>, value: a => a.requestedByName },
@@ -107,7 +112,7 @@ export function VisitorApplications() {
         { key: 'actions', header: 'Actions', sortable: false, render: a => {
           const isReviewable = a.status === 'Pending' || a.status === 'Under Review'
           const showReviewAction = canReview && a.status === 'Pending'
-          const showCompleteAction = canManage && a.status === 'Approved'
+          const showCompleteAction = canComplete && a.status === 'Approved'
           const hasSecondaryAction = showReviewAction || showCompleteAction
           return <div className="flex items-center gap-1" onClick={e => e.stopPropagation()}>
             <Button
@@ -143,15 +148,18 @@ export function VisitorApplications() {
       ]} />
     </CardContent></Card>
 
-    <Dialog open={!!confirm} onOpenChange={() => setConfirm(null)}>
-      <DialogContent title={confirm ? actionLabel[confirm.action] : 'Update application'} description={confirm?.action === 'reject' ? 'Provide an optional rejection reason.' : 'Add remarks before confirming this action.'}>
+    <Dialog open={!!confirm} onOpenChange={(open) => { if (!open && !busy) { setConfirm(null); setRemarks('') } }}>
+      <DialogContent
+        title={confirm ? actionLabel[confirm.action] : 'Update application'}
+        description={confirm?.action === 'reject' ? 'Provide a reason for rejecting this visitor pass request.' : 'Add remarks before confirming this action.'}
+      >
         <div className="space-y-4 p-6">
-          <Field label={confirm?.action === 'reject' ? 'Rejection reason (optional)' : 'Remarks'}>
+          <Field label={confirm?.action === 'reject' ? 'Rejection reason' : 'Remarks'}>
             <Textarea value={remarks} onChange={e => setRemarks(e.target.value)} placeholder={confirm?.action === 'reject' ? 'Enter rejection reason...' : 'Enter remarks...'} />
           </Field>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setConfirm(null)}>Cancel</Button>
-            <Button variant={confirm ? actionVariant[confirm.action] as any : 'default'} onClick={confirmAction}>{confirm ? actionLabel[confirm.action] : 'Confirm'}</Button>
+            <Button variant="outline" disabled={busy} onClick={() => { setConfirm(null); setRemarks('') }}>Cancel</Button>
+            <Button variant={confirm ? actionVariant[confirm.action] : 'default'} loading={busy} onClick={() => void confirmAction()}>{confirm ? actionLabel[confirm.action] : 'Confirm'}</Button>
           </DialogFooter>
         </div>
       </DialogContent>

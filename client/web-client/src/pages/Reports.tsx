@@ -10,6 +10,7 @@ import { DataTable } from '@/components/shared/DataTable'
 import { Input, Select } from '@/components/ui/Field'
 import { Tabs } from '@/components/ui/Tabs'
 import { PageHeader } from '@/components/shared/PageHeader'
+import { ReportsSkeleton } from '@/components/shared/PageSkeletons'
 import { downloadCSV } from '@/lib/utils'
 import type { VehicleType } from '@/types'
 
@@ -152,7 +153,7 @@ function ChartTooltip({ active, payload }: { active?: boolean; payload?: Array<{
 }
 
 export function Reports() {
-  const { data } = useApp()
+  const { data, registrationLoading, infrastructureLoading } = useApp()
   const { toast } = useToast()
   const [tab, setTab] = useState<Period>('daily')
   const [from, setFrom] = useState('')
@@ -198,6 +199,13 @@ export function Reports() {
     : tab === 'weekly'
       ? 'Weekly authorized, denied, and needs-review vehicle entries for the selected period.'
       : 'Monthly authorized, denied, and needs-review vehicle entries for the selected period.'
+
+  const loading =
+    (registrationLoading && data.vehicles.length === 0) ||
+    (infrastructureLoading && data.gates.length === 0)
+  if (loading) {
+    return <ReportsSkeleton />
+  }
 
   return (
     <div className="space-y-5">

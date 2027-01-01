@@ -6,7 +6,8 @@ import { Button } from '@/src/components/ui/button';
 import { Card, CardContent } from '@/src/components/ui/card';
 import { Screen } from '@/src/components/layout/screen';
 import { ScreenHeader } from '@/src/components/layout/screen-header';
-import { LoadingSkeleton } from '@/src/components/layout/loading-skeleton';
+import { VisitorListSkeleton } from '@/src/components/layout/screen-skeletons';
+import { FadeInView } from '@/src/components/ui/skeleton';
 import { ErrorState } from '@/src/components/layout/error-state';
 import { EmptyState } from '@/src/components/layout/empty-state';
 import { StatusPill } from '@/src/components/shared/status-pill';
@@ -33,8 +34,8 @@ export default function VisitorPassesScreen() {
 
   if (loading && !passes) {
     return (
-      <Screen>
-        <LoadingSkeleton count={3} />
+      <Screen scroll>
+        <VisitorListSkeleton />
       </Screen>
     );
   }
@@ -51,6 +52,7 @@ export default function VisitorPassesScreen() {
 
   return (
     <Screen scroll>
+      <FadeInView>
       <StyledView className="gap-5 px-5 pt-4">
         <ScreenHeader
           title="Visitor Access"
@@ -101,6 +103,7 @@ export default function VisitorPassesScreen() {
           </StyledView>
         )}
       </StyledView>
+      </FadeInView>
     </Screen>
   );
 }

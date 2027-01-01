@@ -16,6 +16,8 @@ import { DetectionDetails } from '@/components/detection/DetectionDetails'
 import { cn, formatTime } from '@/lib/utils'
 import { detectionApi, directionForCamera, type DetectionEvent } from '@/services/detectionApi'
 import { useDetectionFeed } from '@/hooks/useDetectionFeed'
+import { Skeleton, SkeletonCard } from '@/components/ui/Skeleton'
+import { PageHeaderSkeleton } from '@/components/shared/PageSkeletons'
 
 type CameraRole = 'entrance' | 'exit'
 type SourceType = 'usb-browser' | 'http-snapshot' | 'rtsp'
@@ -46,7 +48,7 @@ export function LiveMonitor() {
   const navigate = useNavigate()
   const { data } = useApp()
   const { toast } = useToast()
-  const { detections, cameras: apiCameras, health, refresh, sessionDetectionCount, setSessionDetectionCount } = useDetectionFeed({ pollMs: 4000, limit: 50 })
+  const { detections, cameras: apiCameras, health, loading, refresh, sessionDetectionCount, setSessionDetectionCount } = useDetectionFeed({ pollMs: 4000, limit: 50 })
   const [now, setNow] = useState(new Date())
   const [activeCameraId, setActiveCameraId] = useState('')
   const [busyId, setBusyId] = useState<string | null>(null)
@@ -580,6 +582,39 @@ export function LiveMonitor() {
     const idx = cam ? cameras.findIndex(c => c.id === cam.id) : 0
     return { log, camera: cam, role: roleForCamera(cam, idx) }
   }), [detections, cameras])
+
+  if (loading && cameras.length === 0) {
+    return (
+      <div className="space-y-5 animate-fade-in" aria-hidden="true">
+        <PageHeaderSkeleton />
+        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
+          {Array.from({ length: 5 }).map((_, index) => (
+            <SkeletonCard key={index} className="p-4">
+              <Skeleton className="h-3 w-20" />
+              <Skeleton className="mt-2 h-4 w-32" />
+              <Skeleton className="mt-2 h-3 w-24" />
+            </SkeletonCard>
+          ))}
+        </div>
+        <div className="grid gap-4 lg:grid-cols-2">
+          {Array.from({ length: 2 }).map((_, index) => (
+            <SkeletonCard key={index} className="overflow-hidden p-0">
+              <div className="flex items-center justify-between gap-3 border-b border-slate-100 p-4">
+                <div className="space-y-2">
+                  <Skeleton className="h-4 w-40" />
+                  <Skeleton className="h-3 w-56" />
+                </div>
+                <Skeleton className="h-9 w-24 rounded-md" />
+              </div>
+              <div className="p-3">
+                <Skeleton className="aspect-video min-h-[260px] w-full rounded-xl sm:min-h-[320px]" />
+              </div>
+            </SkeletonCard>
+          ))}
+        </div>
+      </div>
+    )
+  }
 
   return (
     <div className="space-y-5">

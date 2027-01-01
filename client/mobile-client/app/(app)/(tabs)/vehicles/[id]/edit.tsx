@@ -1,27 +1,36 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useForm, Controller } from 'react-hook-form';
+import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { StyledView, StyledText } from '@/src/components/ui/core';
+import { AlertCircle } from 'lucide-react-native';
+import { StyledText, StyledView } from '@/src/components/ui/core';
 import { Button } from '@/src/components/ui/button';
-import { Muted } from '@/src/components/ui/typography';
-import { Input } from '@/src/components/ui/input';
-import { Select } from '@/src/components/ui/select';
-import { FormField } from '@/src/components/layout/form-field';
 import { Screen } from '@/src/components/layout/screen';
+import { BottomActionBar } from '@/src/components/layout/bottom-action-bar';
 import { ScreenHeader } from '@/src/components/layout/screen-header';
-import { LoadingSkeleton } from '@/src/components/layout/loading-skeleton';
+import { VehicleFormFooterSkeleton, VehicleFormSkeleton } from '@/src/components/layout/screen-skeletons';
+import { FadeInView } from '@/src/components/ui/skeleton';
 import { ErrorState } from '@/src/components/layout/error-state';
-import { ImageUploadField } from '@/src/components/shared/image-upload-field';
+import { VehicleFormFields } from '@/src/components/vehicles/vehicle-form-fields';
+import { useVehiclePlateScan } from '@/src/hooks/useVehiclePlateScan';
 import { useAuth } from '@/src/context/AuthContext';
 import { useAsyncData } from '@/src/hooks/useAsyncData';
-import { vehicleSchema, type VehicleSchema } from '@/src/lib/schemas';
-import { VEHICLE_TYPES } from '@/src/lib/constants';
+import { registerVehicleSchema, type RegisterVehicleSchema } from '@/src/lib/schemas';
+import {
+  REGISTRATION_VEHICLE_TYPES,
+} from '@/src/data/vehicleCatalog';
 import * as vehiclesService from '@/src/services/vehicles';
 import type { Vehicle } from '@/src/types';
 
-const typeOptions = VEHICLE_TYPES.map((t) => ({ label: t, value: t }));
 const EDITABLE_STATUSES = new Set<Vehicle['status']>(['PENDING_VERIFICATION', 'REJECTED']);
+
+const EMPTY_FORM = {
+  plateNumber: '',
+  brand: '',
+  model: '',
+  color: '',
+  photoUrl: '',
+};
 
 export default function EditVehicleScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -33,22 +42,12 @@ export default function EditVehicleScreen() {
     fetcher: () => vehiclesService.getVehicle(id),
   });
 
-  const {
-    control,
-    handleSubmit,
-    reset,
-    formState: { errors, isSubmitting },
-  } = useForm<VehicleSchema>({
-    resolver: zodResolver(vehicleSchema),
-    defaultValues: {
-      plateNumber: '',
-      type: 'Car',
-      brand: '',
-      model: '',
-      color: '',
-      photoUrl: '',
-    },
+  const form = useForm<RegisterVehicleSchema>({
+    resolver: zodResolver(registerVehicleSchema),
+    defaultValues: EMPTY_FORM,
   });
+  const scan = useVehiclePlateScan(form);
+  const { reset, handleSubmit, formState: { isSubmitting } } = form;
 
   useEffect(() => {
     if (!vehicle) return;
@@ -62,29 +61,54 @@ export default function EditVehicleScreen() {
     });
   }, [vehicle, reset]);
 
-  const onSubmit = async (data: VehicleSchema) => {
+  const typeOptions = useMemo(() => {
+    const options: { label: string; value: string }[] = REGISTRATION_VEHICLE_TYPES.map((type) => ({
+      label: type,
+      value: type,
+    }));
+    if (vehicle && !options.some((option) => option.value === vehicle.type)) {
+      options.push({ label: vehicle.type, value: vehicle.type });
+    }
+    return options;
+  }, [vehicle]);
+
+  const onSubmit = async (data: RegisterVehicleSchema) => {
     if (!user || !vehicle) return;
     setError(null);
     try {
       const updated = await vehiclesService.updateVehicle(vehicle.id, user.id, data);
-      router.replace(`/vehicles/${updated.id}`);
+      router.replace({
+        pathname: '/vehicles/[id]',
+        params: { id: updated.id, saved: 'updated' },
+      });
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Failed to update vehicle');
     }
   };
 
-  if (loading || !vehicle) {
+  if (loading && !vehicle) {
     return (
-      <Screen>
-        <LoadingSkeleton count={4} />
+      <Screen
+        scroll
+        className="bg-background"
+        footer={<VehicleFormFooterSkeleton />}
+      >
+        <VehicleFormSkeleton />
       </Screen>
     );
   }
 
-  if (loadError || vehicle.ownerId !== user?.id) {
+  if (loadError || !vehicle || vehicle.ownerId !== user?.id) {
     return (
-      <Screen>
-        <ErrorState message={loadError instanceof Error ? loadError.message : loadError || 'You do not have access to this vehicle.'} onRetry={refetch} />
+      <Screen className="bg-background">
+        <ErrorState
+          message={
+            loadError instanceof Error
+              ? loadError.message
+              : loadError || 'You do not have access to this vehicle.'
+          }
+          onRetry={refetch}
+        />
       </Screen>
     );
   }
@@ -92,98 +116,77 @@ export default function EditVehicleScreen() {
   const canEdit = EDITABLE_STATUSES.has(vehicle.status);
 
   return (
-    <Screen scroll keyboardShouldPersistTaps="handled">
+    <Screen
+      scroll
+      avoidKeyboard
+      keyboardShouldPersistTaps="handled"
+      className="bg-background"
+      footer={
+        canEdit ? (
+          <BottomActionBar>
+            <StyledView className="flex-row gap-3">
+              <Button
+                variant="outline"
+                className="px-4"
+                style={{ flex: 1 }}
+                onPress={() => router.back()}
+                disabled={isSubmitting}
+              >
+                Cancel
+              </Button>
+              <Button
+                className="px-4"
+                style={{ flex: 1.4 }}
+                loading={isSubmitting}
+                disabled={isSubmitting || scan.isScanning}
+                onPress={() => void handleSubmit(onSubmit)()}
+              >
+                {scan.isScanning ? 'Scanning Plate…' : 'Save changes'}
+              </Button>
+            </StyledView>
+          </BottomActionBar>
+        ) : undefined
+      }
+    >
+      <FadeInView>
       <StyledView className="px-5 pt-4">
         <ScreenHeader
-          title="Edit vehicle"
+          title="Edit Vehicle"
           subtitle="Update your vehicle details and image"
           showBack
           className="mb-6"
-          rightAction={
-            canEdit ? (
-              <Button size="sm" className="px-4" loading={isSubmitting} onPress={() => handleSubmit(onSubmit)()}>
-                Save
-              </Button>
-            ) : undefined
-          }
         />
 
         {!canEdit ? (
-          <StyledView className="rounded-xl border border-border bg-muted/20 p-4">
-            <StyledText className="text-sm text-foreground">
-              This vehicle cannot be edited in its current status.
+          <StyledView className="items-start gap-3">
+            <AlertCircle size={28} color="#64748B" />
+            <StyledText className="text-lg font-semibold text-foreground">
+              This vehicle cannot be edited
             </StyledText>
+            <StyledText className="text-[15px] leading-6 text-muted-foreground">
+              Vehicle details can only be updated while the registration is pending verification
+              or after a rejection.
+            </StyledText>
+            <Button variant="outline" className="mt-2" onPress={() => router.back()}>
+              Back to vehicle details
+            </Button>
           </StyledView>
         ) : (
-          <StyledView className="gap-4">
-            <FormField label="Plate number" error={errors.plateNumber?.message}>
-              <ControlledInput
-                control={control}
-                name="plateNumber"
-                placeholder="ABC-1234"
-                autoCapitalize="characters"
-              />
-            </FormField>
+          <>
+            <VehicleFormFields form={form} scan={scan} typeOptions={typeOptions} />
 
-            <FormField label="Vehicle type" error={errors.type?.message}>
-              <Controller
-                control={control}
-                name="type"
-                render={({ field: { onChange, value } }) => (
-                  <Select placeholder="Select type" value={value} options={typeOptions} onChange={onChange} />
-                )}
-              />
-            </FormField>
-
-            <FormField label="Brand" error={errors.brand?.message}>
-              <ControlledInput control={control} name="brand" placeholder="Toyota" />
-            </FormField>
-
-            <FormField label="Model" error={errors.model?.message}>
-              <ControlledInput control={control} name="model" placeholder="Camry" />
-            </FormField>
-
-            <FormField label="Color" error={errors.color?.message}>
-              <ControlledInput control={control} name="color" placeholder="Silver" />
-            </FormField>
-
-            <FormField label="Vehicle image" error={errors.photoUrl?.message}>
-              <Controller
-                control={control}
-                name="photoUrl"
-                render={({ field: { onChange, value } }) => (
-                  <ImageUploadField
-                    value={value || undefined}
-                    onChange={(uri) => onChange(uri ?? '')}
-                    error={errors.photoUrl?.message}
-                  />
-                )}
-              />
-            </FormField>
-
-            {error ? <StyledText className="text-center text-sm text-destructive">{error}</StyledText> : null}
-          </StyledView>
+            {error ? (
+              <StyledView className="mt-4 flex-row items-start gap-2.5 rounded-xl border border-destructive/20 bg-destructive/5 px-4 py-3.5">
+                <AlertCircle size={18} color="#DC2626" style={{ marginTop: 1 }} />
+                <StyledText className="flex-1 text-sm leading-5 text-destructive">
+                  {error}
+                </StyledText>
+              </StyledView>
+            ) : null}
+          </>
         )}
       </StyledView>
+      </FadeInView>
     </Screen>
-  );
-}
-
-function ControlledInput({
-  control,
-  name,
-  ...props
-}: {
-  control: ReturnType<typeof useForm<VehicleSchema>>['control'];
-  name: keyof VehicleSchema;
-} & React.ComponentPropsWithoutRef<typeof Input>) {
-  return (
-    <Controller
-      control={control}
-      name={name}
-      render={({ field: { onChange, onBlur, value } }) => (
-        <Input onBlur={onBlur} onChangeText={onChange} value={value ?? ''} {...props} />
-      )}
-    />
   );
 }

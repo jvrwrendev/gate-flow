@@ -5,16 +5,26 @@ export const APPROVAL_STATUSES = [
   'PENDING_APPROVAL',
   'APPROVED',
   'REJECTED',
+  'SUSPENDED',
 ] as const;
 
 export type ApprovalStatus = (typeof APPROVAL_STATUSES)[number];
 
 export const VEHICLE_TYPES = [
   'Car',
-  'Motorcycle',
+  'Sedan',
+  'Hatchback',
+  'Crossover',
   'SUV',
-  'Truck',
+  'MPV',
+  'Pickup',
+  'Pickup Truck',
   'Van',
+  'Motorcycle',
+  'Tricycle',
+  'Bus',
+  'Truck',
+  'Jeepney',
   'Other',
 ] as const;
 
@@ -31,6 +41,7 @@ export type NotificationType = (typeof NOTIFICATION_TYPES)[number];
 
 export const PASS_STATUSES = [
   'PENDING',
+  'UNDER_REVIEW',
   'APPROVED',
   'REJECTED',
   'USED',

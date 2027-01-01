@@ -15,6 +15,7 @@ import { H2, Muted } from '@/src/components/ui/typography';
 import { Card } from '@/src/components/ui/card';
 import { Screen } from '@/src/components/layout/screen';
 import { ScreenHeader } from '@/src/components/layout/screen-header';
+import { ProfileSkeleton } from '@/src/components/layout/screen-skeletons';
 import { Avatar } from '@/src/components/shared/avatar';
 import { useAuth } from '@/src/context/AuthContext';
 
@@ -35,6 +36,14 @@ export default function ProfileScreen() {
       },
     ]);
   };
+
+  if (!user) {
+    return (
+      <Screen scroll>
+        <ProfileSkeleton />
+      </Screen>
+    );
+  }
 
   return (
     <Screen scroll>

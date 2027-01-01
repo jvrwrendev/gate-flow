@@ -7,6 +7,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card'
 import { MetricCard } from '@/components/shared/MetricCard'
 import { LiveCameraMonitor } from '@/components/dashboard/LiveCameraMonitor'
 import { BarrierGateSimulator } from '@/components/dashboard/BarrierGateSimulator'
+import { DashboardSkeleton } from '@/components/shared/PageSkeletons'
 import type { RecognitionLog, VehicleType } from '@/types'
 
 const TYPE_COLORS = ['#2563eb', '#4f7fee', '#7699e8', '#53a2b8', '#65a98a', '#d3a448', '#a78b71', '#9aa5b5']
@@ -56,8 +57,12 @@ function buildTypeData(vehicles: Array<{ type: VehicleType }>) {
 }
 
 export function Dashboard() {
-  const { data } = useApp()
+  const { data, registrationLoading, infrastructureLoading } = useApp()
   const navigate = useNavigate()
+
+  const loading =
+    (registrationLoading && data.vehicles.length === 0 && data.applications.length === 0 && data.owners.length === 0) ||
+    (infrastructureLoading && data.gates.length === 0 && data.cameras.length === 0 && data.models.length === 0)
 
   const trafficData = buildTrafficData(data.recognitionLogs)
   const weeklyData = buildWeeklyData(data.recognitionLogs)
@@ -79,8 +84,12 @@ export function Dashboard() {
   const visitorsInside = visitorApps.filter(a => a.currentlyInside).length
   const recentVisitorApps = [...visitorApps].sort((a, b) => +new Date(b.submittedAt) - +new Date(a.submittedAt)).slice(0, 5)
 
+  if (loading) {
+    return <DashboardSkeleton />
+  }
+
   return (
-    <div className="space-y-4">
+    <div className="space-y-4 animate-fade-in">
       <div className="grid gap-4 xl:grid-cols-[7fr_3fr]">
         <div className="space-y-4">
           <LiveCameraMonitor />

@@ -22,7 +22,8 @@ import type { AccessRule } from '@/types'
 const schema = z.object({ name: z.string().min(2), vehicleId: z.string().min(1), gateId: z.string().min(1), startTime: z.string(), endTime: z.string(), expires: z.string(), active: z.boolean(), autoApproval: z.boolean() })
 type V = z.infer<typeof schema>
 export function AccessRules() {
-  const { data } = useApp(); const { toast } = useToast()
+  const { data, registrationLoading, infrastructureLoading } = useApp(); const { toast } = useToast()
+  const loading = (registrationLoading && data.vehicles.length === 0) || (infrastructureLoading && data.gates.length === 0)
   const [modal, setModal] = useState<'add'|'edit'|null>(null); const [deleteId, setDeleteId] = useState<string | null>(null)
   const [days, setDays] = useState<string[]>(['Mon','Tue','Wed','Thu','Fri'])
   const form = useForm<V>({ resolver: zodResolver(schema), defaultValues: { name: '', vehicleId: data.vehicles[0]?.id || '', gateId: data.gates[0]?.id || '', startTime: '06:00', endTime: '20:00', expires: new Date(Date.now()+90*86400000).toISOString().slice(0,10), active: true, autoApproval: true } })
@@ -38,7 +39,7 @@ export function AccessRules() {
     <PageHeader title="Access Rules" description="View vehicle authorization, gate assignment, schedules, expiry, and automatic approval settings." actions={<Button onClick={openAdd}><Plus className="h-4 w-4" />Add Rule</Button>} />
     <div className="space-y-3">{data.accessRules.filter(r => !r.active || expired(r)).map(r => <div key={r.id} className="flex items-start gap-3 rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800"><AlertTriangle className="mt-0.5 h-5 w-5 shrink-0" /><div><p className="font-semibold">{r.name} is {expired(r) ? 'expired' : 'inactive'}</p><p className="mt-0.5 text-xs">Vehicle {vehicleLabel(r.vehicleId)} · Gate {r.gateId}. Automatic access may be denied until this rule is updated.</p></div></div>)}</div>
     <Card><CardContent className="space-y-4">
-      <DataTable data={data.accessRules} emptyTitle="No access rules found" emptyDescription="Access rules are read-only until an access-rules backend API is connected." columns={[
+      <DataTable data={data.accessRules} loading={loading} emptyTitle="No access rules found" emptyDescription="Access rules are read-only until an access-rules backend API is connected." columns={[
         { key:'name', header:'Rule', render:r=><div><p className="font-medium text-slate-900">{r.name}</p><p className="text-xs text-slate-500">{r.id}</p></div>, value:r=>r.name },
         { key:'vehicle', header:'Vehicle', render:r=>vehicleLabel(r.vehicleId), value:r=>vehicleLabel(r.vehicleId) },
         { key:'gate', header:'Gate', render:r=>r.gateId, value:r=>r.gateId },

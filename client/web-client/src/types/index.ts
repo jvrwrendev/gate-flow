@@ -1,6 +1,36 @@
 export type Status = 'Active' | 'Inactive' | 'Online' | 'Offline'
-export type VehicleType = 'Car' | 'Sedan' | 'SUV' | 'Pickup' | 'Van' | 'Motorcycle' | 'Tricycle' | 'Bus' | 'Truck' | 'Jeepney'
-export type VehicleColor = 'White' | 'Black' | 'Silver' | 'Gray' | 'Red' | 'Blue' | 'Green' | 'Brown' | 'Other'
+export type VehicleType =
+  | 'Car'
+  | 'Sedan'
+  | 'Hatchback'
+  | 'Crossover'
+  | 'SUV'
+  | 'MPV'
+  | 'Pickup'
+  | 'Pickup Truck'
+  | 'Van'
+  | 'Motorcycle'
+  | 'Tricycle'
+  | 'Bus'
+  | 'Truck'
+  | 'Jeepney'
+  | 'Other'
+export type VehicleColor =
+  | 'White'
+  | 'Black'
+  | 'Silver'
+  | 'Gray'
+  | 'Red'
+  | 'Blue'
+  | 'Green'
+  | 'Yellow'
+  | 'Orange'
+  | 'Brown'
+  | 'Beige'
+  | 'Gold'
+  | 'Purple'
+  | 'Maroon'
+  | 'Other'
 export type AccessDecision = 'AUTHORIZED' | 'DENIED' | 'NEEDS REVIEW'
 export type UserRole = 'Super Admin' | 'System Admin' | 'Security Personnel' | 'Gate Operator' | 'Viewer'
 export type Permission =
@@ -25,7 +55,8 @@ export type Permission =
 
 export interface Vehicle {
   id: string; plate: string; ownerId: string; ownerName: string; contact: string
-  type: VehicleType; model: string; color: VehicleColor; registrationDate: string
+  type: VehicleType; brand: string; model: string; color: VehicleColor; registrationDate: string
+  photoUrl?: string
   status: 'Authorized' | 'Pending' | 'Suspended' | 'Denied'
 }
 export interface Owner {
@@ -36,7 +67,8 @@ export type VehicleApplicationStatus = 'Pending Verification' | 'Pending Approva
 
 export interface Application {
   id: string; reference: string; ownerId: string; ownerName: string; email: string; phone: string
-  plate: string; type: VehicleType; model: string; color: VehicleColor; submitted: string
+  plate: string; type: VehicleType; brand: string; model: string; color: VehicleColor; submitted: string
+  photoUrl?: string
   status: VehicleApplicationStatus; remarks: string; purpose: string
   verifiedAt?: string; verifiedBy?: string
   approvedAt?: string; approvedBy?: string
@@ -68,6 +100,7 @@ export interface VisitorApplication {
   vehicleType: VehicleType
   vehicleModel?: string
   vehicleColor?: VehicleColor
+  vehiclePhotoUrl?: string
   purpose: string
   visitStart: string
   visitEnd: string

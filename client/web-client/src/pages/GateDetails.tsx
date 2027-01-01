@@ -7,6 +7,8 @@ import { Button } from '@/components/ui/Button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card'
 import { PageHeader } from '@/components/shared/PageHeader'
 import { DetailField, DetailGrid, DetailSection } from '@/components/shared/DetailField'
+import { DetailPageSkeleton } from '@/components/shared/PageSkeletons'
+import { Skeleton } from '@/components/ui/Skeleton'
 import { detectionApi } from '@/services/detectionApi'
 
 interface GateEventRow {
@@ -30,7 +32,7 @@ function formatTimestamp(value?: string) {
 export function GateDetails() {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
-  const { data } = useApp()
+  const { data, infrastructureLoading } = useApp()
   const gate = useMemo(() => data.gates.find(g => g.id === id), [data.gates, id])
   const [events, setEvents] = useState<GateEventRow[]>([])
   const [eventsLoading, setEventsLoading] = useState(true)
@@ -53,6 +55,10 @@ export function GateDetails() {
       .finally(() => { if (active) setEventsLoading(false) })
     return () => { active = false }
   }, [id])
+
+  if (!gate && infrastructureLoading) {
+    return <DetailPageSkeleton fields={12} />
+  }
 
   if (!gate) {
     return (
@@ -115,7 +121,15 @@ export function GateDetails() {
               </thead>
               <tbody>
                 {eventsLoading ? (
-                  <tr><td colSpan={6} className="px-4 py-10 text-center text-sm text-slate-500">Loading gate events...</td></tr>
+                  Array.from({ length: 5 }).map((_, row) => (
+                    <tr key={`gate-event-skeleton-${row}`} className="border-b border-slate-100 last:border-0" aria-hidden="true">
+                      {Array.from({ length: 6 }).map((__, col) => (
+                        <td key={col} className="px-4 py-3.5">
+                          <Skeleton className="h-4" style={{ width: col === 0 ? '80%' : `${55 + ((row + col) % 3) * 15}%` }} />
+                        </td>
+                      ))}
+                    </tr>
+                  ))
                 ) : eventsError ? (
                   <tr><td colSpan={6} className="px-4 py-10 text-center text-sm text-red-600">{eventsError}</td></tr>
                 ) : events.length === 0 ? (

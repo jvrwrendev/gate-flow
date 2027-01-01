@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import type { StyleProp, ViewStyle } from 'react-native';
 import { KeyboardAvoidingView, Platform } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { StyledSafeAreaView, StyledView, StyledScrollView } from '@/src/components/ui/core';
 import { cn } from '@/src/lib/utils';
 
@@ -10,6 +11,7 @@ interface ScreenProps extends React.ComponentPropsWithoutRef<typeof StyledSafeAr
   contentContainerStyle?: StyleProp<ViewStyle>;
   keyboardShouldPersistTaps?: 'always' | 'never' | 'handled';
   footer?: ReactNode;
+  toast?: ReactNode;
 }
 
 export function Screen({
@@ -20,8 +22,10 @@ export function Screen({
   contentContainerStyle,
   keyboardShouldPersistTaps,
   footer,
+  toast,
   ...props
 }: ScreenProps) {
+  const insets = useSafeAreaInsets();
   const scrollPaddingBottom = footer ? 24 : 120;
 
   const content = scroll ? (
@@ -58,6 +62,15 @@ export function Screen({
       {...props}
     >
       {body}
+      {toast ? (
+        <StyledView
+          pointerEvents="box-none"
+          className="absolute left-0 right-0 z-50 px-5"
+          style={{ top: insets.top + 8 }}
+        >
+          {toast}
+        </StyledView>
+      ) : null}
     </StyledSafeAreaView>
   );
 }

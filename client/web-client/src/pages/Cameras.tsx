@@ -41,7 +41,7 @@ function formatLastConnection(value?: string) {
 
 export function Cameras() {
   const navigate = useNavigate()
-  const { data, audit, refreshInfrastructure } = useApp()
+  const { data, audit, refreshInfrastructure, infrastructureLoading } = useApp()
   const { toast } = useToast()
   const { hasPermission } = usePermissions()
   const canManage = hasPermission('cameras:manage')
@@ -178,6 +178,7 @@ export function Cameras() {
           </div>
           <DataTable
             data={filtered}
+            loading={infrastructureLoading}
             onRowClick={c => navigate(`/cameras/${c.id}`)}
             emptyTitle="No cameras found"
             emptyDescription="Add camera records to the API or adjust your search."

@@ -9,6 +9,7 @@ import { Switch } from '@/components/ui/Switch'
 import { PageHeader } from '@/components/shared/PageHeader'
 import { usePermissions } from '@/hooks/usePermissions'
 import { detectionApi } from '@/services/detectionApi'
+import { SettingsPageSkeleton } from '@/components/shared/PageSkeletons'
 
 interface DetectionSettingsForm {
   confidenceThreshold: number
@@ -116,7 +117,7 @@ export function Settings() {
       )}
 
       {loading && !form ? (
-        <Card><CardContent className="py-10 text-center text-sm text-slate-500">Loading settings...</CardContent></Card>
+        <SettingsPageSkeleton />
       ) : form ? (
         <div className="grid gap-5 lg:grid-cols-2">
           <Card>

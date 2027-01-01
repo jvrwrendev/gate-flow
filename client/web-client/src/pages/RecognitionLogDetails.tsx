@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/Button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card'
 import { PageHeader } from '@/components/shared/PageHeader'
 import { DetectionDetails } from '@/components/detection/DetectionDetails'
+import { DetectionDetailSkeleton } from '@/components/shared/PageSkeletons'
 import { detectionApi, type DetectionEvent } from '@/services/detectionApi'
 
 export function RecognitionLogDetails() {
@@ -33,12 +34,13 @@ export function RecognitionLogDetails() {
   useEffect(() => { void load() }, [load])
 
   if (!log) {
+    if (loading) return <DetectionDetailSkeleton />
     return (
       <div className="space-y-5">
         <PageHeader title="Detection Record" description={id ? `Record ID: ${id}` : 'Record'} actions={<Button variant="outline" onClick={() => navigate('/ai/logs')}><ArrowLeft className="h-4 w-4" />Back to Recognition Logs</Button>} />
         <Card><CardContent className="flex flex-col items-center gap-3 py-10 text-center text-sm text-slate-500">
-          <p>{loading ? 'Loading saved capture...' : (error || 'Detection record not available.')}</p>
-          {!loading && error && <Button variant="outline" size="sm" onClick={() => void load()}><RefreshCw className="h-4 w-4" />Retry</Button>}
+          <p>{error || 'Detection record not available.'}</p>
+          {error && <Button variant="outline" size="sm" onClick={() => void load()}><RefreshCw className="h-4 w-4" />Retry</Button>}
         </CardContent></Card>
       </div>
     )

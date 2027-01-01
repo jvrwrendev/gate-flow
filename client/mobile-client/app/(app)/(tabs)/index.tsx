@@ -5,12 +5,13 @@ import {
   StyledText,
   StyledPressable,
 } from '@/src/components/ui/core';
-import { H2, Muted } from '@/src/components/ui/typography';
 import { Card } from '@/src/components/ui/card';
 import { Screen } from '@/src/components/layout/screen';
-import { LoadingSkeleton } from '@/src/components/layout/loading-skeleton';
+import { DashboardSkeleton } from '@/src/components/layout/screen-skeletons';
+import { FadeInView } from '@/src/components/ui/skeleton';
 import { ErrorState } from '@/src/components/layout/error-state';
 import { EmptyState } from '@/src/components/layout/empty-state';
+import { AccessAnalyticsCard } from '@/src/components/shared/access-analytics-card';
 import { AccessLogItem } from '@/src/components/shared/access-log-item';
 import { Avatar } from '@/src/components/shared/avatar';
 import { StatusPill } from '@/src/components/shared/status-pill';
@@ -23,14 +24,13 @@ import * as visitorsService from '@/src/services/visitors';
 import type { Vehicle, AccessLog, Notification, VisitorPass } from '@/src/types';
 import {
   Plus,
-  Users,
   Bell,
   History,
-  Car,
   ChevronRight,
   ShieldCheck,
   AlertTriangle,
   FilePlus2,
+  Users,
 } from 'lucide-react-native';
 
 export default function DashboardScreen() {
@@ -66,15 +66,15 @@ export default function DashboardScreen() {
 
   if (loading && !vehiclesQuery.data) {
     return (
-      <Screen>
-        <LoadingSkeleton count={4} />
+      <Screen scroll className="bg-surface">
+        <DashboardSkeleton />
       </Screen>
     );
   }
 
   if (hasError) {
     return (
-      <Screen>
+      <Screen className="bg-surface">
         <ErrorState
           onRetry={() => {
             vehiclesQuery.refetch();
@@ -97,246 +97,266 @@ export default function DashboardScreen() {
     (v) => v.status === 'PENDING_VERIFICATION' || v.status === 'PENDING_APPROVAL'
   ).length;
   const unreadCount = notifications.filter((n) => !n.read).length;
-  const activePasses = passes.filter((p) => p.status === 'APPROVED' || p.status === 'PENDING').length;
+  const activePasses = passes.filter(
+    (p) => p.status === 'APPROVED' || p.status === 'PENDING' || p.status === 'UNDER_REVIEW'
+  ).length;
   const primaryVehicle = approvedVehicles[0] ?? vehicles[0];
   const firstName = user?.name?.split(' ')[0] ?? 'there';
 
   return (
-    <Screen scroll>
-      <StyledView className="gap-5 px-5 pt-4">
-        <StyledView className="flex-row items-center justify-between">
-          <StyledView className="flex-1 pr-3">
-            <Muted className="text-sm">Welcome back,</Muted>
-            <H2 className="mt-0.5 text-[26px]">{firstName}</H2>
-            <Muted className="mt-0.5">Manage your vehicle access with ease</Muted>
+    <Screen scroll className="bg-surface">
+      <FadeInView>
+        <StyledView className="gap-6 px-5 pb-4 pt-4">
+        <StyledView className="flex-row items-start justify-between gap-3">
+          <StyledView className="flex-1">
+            <StyledText className="text-[28px] font-semibold tracking-tight text-foreground">
+              Welcome back, {firstName}
+            </StyledText>
+            <StyledText className="mt-1 text-[15px] leading-6 text-muted-foreground">
+              Here is your gate access overview.
+            </StyledText>
           </StyledView>
-          <StyledView className="flex-row items-center gap-2">
+          <StyledView className="flex-row items-center gap-2.5">
             <StyledPressable
               onPress={() => router.push('/notifications')}
-              className="h-11 w-11 items-center justify-center rounded-full border border-border bg-white"
+              className="relative h-11 w-11 items-center justify-center rounded-2xl border border-border bg-white"
               accessibilityRole="button"
               accessibilityLabel="Notifications"
             >
-              <Bell size={20} color="#003B80" />
+              <Bell size={19} color="#003B80" />
               {unreadCount > 0 ? (
-                <StyledView className="absolute right-2 top-2 h-2.5 w-2.5 rounded-full bg-primary" />
+                <StyledView className="absolute right-2.5 top-2.5 h-2 w-2 rounded-full bg-primary" />
               ) : null}
             </StyledPressable>
-            <StyledPressable onPress={() => router.push('/profile')} accessibilityRole="button">
-              <Avatar name={user?.name ?? 'User'} uri={user?.avatarUrl} />
+            <StyledPressable
+              onPress={() => router.push('/profile')}
+              accessibilityRole="button"
+              accessibilityLabel="Open profile"
+            >
+              <Avatar name={user?.name ?? 'User'} uri={user?.avatarUrl} size="md" />
             </StyledPressable>
           </StyledView>
         </StyledView>
 
-        <Card
-          className="overflow-hidden border-0 bg-primary p-0"
+        <StyledView
+          className="overflow-hidden rounded-3xl bg-secondary p-5"
           style={{
-            shadowColor: 'transparent',
-            shadowOffset: { width: 0, height: 0 },
-            shadowOpacity: 0,
-            shadowRadius: 0,
-            elevation: 0,
+            shadowColor: '#0B2348',
+            shadowOffset: { width: 0, height: 8 },
+            shadowOpacity: 0.16,
+            shadowRadius: 20,
+            elevation: 5,
           }}
         >
-          <StyledView className="p-5">
-            <StyledView className="flex-row items-start justify-between">
-              <StyledView className="flex-1 pr-3">
-                <StyledView className="flex-row items-center gap-2">
-                  <StyledView className="h-9 w-9 items-center justify-center rounded-full bg-white/15">
-                    <ShieldCheck size={18} color="#ffffff" />
-                  </StyledView>
-                  <StyledText className="text-sm font-medium text-primary-foreground/90">
-                    Vehicle Access
-                  </StyledText>
-                </StyledView>
-                <StyledText className="mt-3 text-2xl font-semibold text-primary-foreground">
-                  {approvedVehicles.length > 0 ? 'Access Ready' : 'Setup in Progress'}
+          <StyledView
+            pointerEvents="none"
+            className="absolute -right-16 -top-20 h-52 w-52 rounded-full bg-primary/30"
+          />
+          <StyledView
+            pointerEvents="none"
+            className="absolute -bottom-24 -left-12 h-52 w-52 rounded-full bg-white/5"
+          />
+
+          <StyledView className="flex-row items-start justify-between gap-3">
+            <StyledView className="flex-1 flex-row items-center gap-3">
+              <StyledView className="h-10 w-10 items-center justify-center rounded-2xl bg-white/10">
+                <ShieldCheck size={20} color="#FFFFFF" />
+              </StyledView>
+              <StyledView className="flex-1">
+                <StyledText className="text-[12px] font-semibold uppercase tracking-[1.2px] text-white/60">
+                  Gate access
                 </StyledText>
-                <StyledText className="mt-1 text-sm text-primary-foreground/80">
-                  {approvedVehicles.length > 0
-                    ? `${approvedVehicles.length} approved vehicle${approvedVehicles.length > 1 ? 's' : ''} for gate entry`
-                    : 'Register and verify your vehicles to enable gate access'}
+                <StyledText className="mt-0.5 text-xl font-semibold text-white">
+                  {approvedVehicles.length > 0 ? 'Access ready' : 'Setup required'}
                 </StyledText>
               </StyledView>
-              {primaryVehicle ? <StatusPill status={primaryVehicle.status} /> : null}
             </StyledView>
+            {primaryVehicle ? <StatusPill status={primaryVehicle.status} /> : null}
+          </StyledView>
 
-            {primaryVehicle ? (
-              <StyledView className="mt-4 rounded-2xl bg-white/10 p-3.5">
-                <StyledText className="text-[13px] font-medium uppercase tracking-wide text-primary-foreground/70">
+          <StyledText className="mt-4 text-sm leading-5 text-white/75">
+            {approvedVehicles.length > 0
+              ? `${approvedVehicles.length} approved vehicle${approvedVehicles.length > 1 ? 's' : ''} ready for gate entry.`
+              : 'Register and verify your vehicle to enable gate access.'}
+          </StyledText>
+
+          {primaryVehicle ? (
+            <StyledView className="mt-5 flex-row items-end justify-between border-t border-white/10 pt-4">
+              <StyledView className="flex-1 pr-3">
+                <StyledText className="text-[11px] font-semibold uppercase tracking-[1.2px] text-white/55">
                   Primary vehicle
                 </StyledText>
-                <StyledText className="mt-1 text-base font-semibold text-primary-foreground">
+                <StyledText className="mt-1 text-2xl font-semibold tracking-[1.4px] text-white">
                   {primaryVehicle.plateNumber}
                 </StyledText>
-                <StyledText className="mt-0.5 text-sm text-primary-foreground/80">
+                <StyledText className="mt-1 text-[13px] text-white/70">
                   {primaryVehicle.brand} {primaryVehicle.model} · {primaryVehicle.color}
                 </StyledText>
               </StyledView>
-            ) : null}
-
-            <StyledView className="mt-4 flex-row gap-3">
-              <HeroStat label="Approved" value={approvedVehicles.length} />
-              <HeroStat label="Pending" value={pendingCount} />
-              <HeroStat label="Active passes" value={activePasses} />
+              <StyledPressable
+                onPress={() => router.push('/vehicles')}
+                accessibilityRole="button"
+                accessibilityLabel="View vehicles"
+                className="h-10 w-10 items-center justify-center rounded-full bg-white/10"
+              >
+                <ChevronRight size={19} color="#FFFFFF" />
+              </StyledPressable>
             </StyledView>
+          ) : null}
+
+          <StyledView className="mt-5 flex-row items-center border-t border-white/10 pt-4">
+            <HeroStat label="Approved" value={approvedVehicles.length} />
+            <StyledView className="h-9 w-px bg-white/15" />
+            <HeroStat label="Pending" value={pendingCount} />
+            <StyledView className="h-9 w-px bg-white/15" />
+            <HeroStat label="Active passes" value={activePasses} />
           </StyledView>
-        </Card>
+        </StyledView>
 
         {pendingCount > 0 ? (
-          <StyledView className="flex-row items-start gap-3 rounded-2xl border border-warning/20 bg-warning/10 p-4">
-            <AlertTriangle size={18} color="#b45309" style={{ marginTop: 1 }} />
+          <StyledPressable
+            onPress={() => router.push('/vehicles')}
+            className="flex-row items-center gap-3 rounded-2xl bg-warning/10 px-4 py-3.5"
+            accessibilityRole="button"
+          >
+            <StyledView className="h-10 w-10 items-center justify-center rounded-xl bg-warning/15">
+              <AlertTriangle size={19} color="#B45309" />
+            </StyledView>
             <StyledView className="flex-1">
               <StyledText className="text-sm font-semibold text-foreground">
                 {pendingCount} vehicle{pendingCount > 1 ? 's' : ''} pending approval
               </StyledText>
-              <Muted className="mt-0.5 text-[13px]">We’ll notify you once security reviews your request.</Muted>
+              <StyledText className="mt-0.5 text-[13px] leading-5 text-muted-foreground">
+                Security will review your request shortly.
+              </StyledText>
             </StyledView>
-          </StyledView>
+            <ChevronRight size={18} color="#B45309" />
+          </StyledPressable>
         ) : null}
 
-        <StyledView>
-          <StyledView className="mb-3 flex-row items-center justify-between">
-            <StyledText className="text-base font-semibold text-foreground">Quick access</StyledText>
-            <Muted className="text-[13px]">{vehicles.length} vehicles total</Muted>
+        <StyledView className="gap-3">
+          <StyledText className="text-[17px] font-semibold text-foreground">Quick actions</StyledText>
+          <StyledView className="gap-2.5">
+            <StyledView className="flex-row gap-2.5">
+              <QuickActionTile
+                icon={<Plus size={16} color="#087FE8" />}
+                label="Register vehicle"
+                onPress={() => router.push('/vehicles/new')}
+              />
+              <QuickActionTile
+                icon={<FilePlus2 size={16} color="#087FE8" />}
+                label="Visitor pass"
+                onPress={() => router.push('/visitor/new')}
+              />
+            </StyledView>
+            <StyledView className="flex-row gap-2.5">
+              <QuickActionTile
+                icon={<Users size={16} color="#087FE8" />}
+                label="Visitor list"
+                onPress={() => router.push('/visitor')}
+              />
+              <QuickActionTile
+                icon={<Bell size={16} color="#087FE8" />}
+                label="Notifications"
+                onPress={() => router.push('/notifications')}
+                badge={unreadCount}
+              />
+            </StyledView>
           </StyledView>
-          <StyledView className="flex-row flex-wrap gap-3">
-            <FeatureCard
-              icon={<Car size={20} color="#087FE8" />}
-              label="My Vehicles"
-              value={`${vehicles.length}`}
-              subtext={`${approvedVehicles.length} approved`}
-              onPress={() => router.push('/vehicles')}
-            />
-            <FeatureCard
-              icon={<Users size={20} color="#087FE8" />}
-              label="Visitor Access"
-              value={`${passes.length}`}
-              subtext={`${activePasses} active`}
-              onPress={() => router.push('/visitor')}
-            />
-            <FeatureCard
-              icon={<History size={20} color="#087FE8" />}
-              label="Access History"
-              value={`${logs.length}`}
-              subtext="recent records"
+        </StyledView>
+
+        <StyledView className="gap-3">
+          <StyledView className="flex-row items-center justify-between">
+            <StyledText className="text-[17px] font-semibold text-foreground">Access analytics</StyledText>
+            <StyledPressable
               onPress={() => router.push('/history')}
-            />
-            <FeatureCard
-              icon={<Bell size={20} color="#087FE8" />}
-              label="Notifications"
-              value={`${unreadCount}`}
-              subtext="unread alerts"
-              onPress={() => router.push('/notifications')}
-            />
+              className="flex-row items-center gap-0.5"
+              accessibilityRole="button"
+            >
+              <StyledText className="text-sm font-semibold text-primary">History</StyledText>
+              <ChevronRight size={16} color="#087FE8" />
+            </StyledPressable>
           </StyledView>
+          <AccessAnalyticsCard logs={logs} />
         </StyledView>
 
-        <StyledView className="flex-row gap-3">
-          <CompactAction
-            icon={<Plus size={18} color="#087FE8" />}
-            label="Register vehicle"
-            onPress={() => router.push('/vehicles/new')}
-          />
-          <CompactAction
-            icon={<FilePlus2 size={18} color="#087FE8" />}
-            label="New visitor pass"
-            onPress={() => router.push('/visitor/new')}
-          />
-        </StyledView>
-
-        <StyledView>
-          <StyledView className="mb-3 flex-row items-center justify-between">
-            <StyledText className="text-base font-semibold text-foreground">Recent activity</StyledText>
-            <StyledPressable onPress={() => router.push('/history')} className="flex-row items-center gap-1">
-              <StyledText className="text-sm font-medium text-primary">See all</StyledText>
+        <StyledView className="gap-3">
+          <StyledView className="flex-row items-center justify-between">
+            <StyledText className="text-[17px] font-semibold text-foreground">Recent activity</StyledText>
+            <StyledPressable
+              onPress={() => router.push('/history')}
+              className="flex-row items-center gap-0.5"
+              accessibilityRole="button"
+            >
+              <StyledText className="text-sm font-semibold text-primary">See all</StyledText>
               <ChevronRight size={16} color="#087FE8" />
             </StyledPressable>
           </StyledView>
           {logs.length === 0 ? (
-            <EmptyState
-              icon={<History size={24} color="#64748B" />}
-              title="No recent activity"
-              description="Vehicle entries and exits will appear here."
-            />
+            <Card elevated className="p-0">
+              <EmptyState
+                icon={<History size={24} color="#64748B" />}
+                title="No recent activity"
+                description="Vehicle entries and exits will appear here."
+              />
+            </Card>
           ) : (
-            <StyledView className="gap-3">
+            <Card elevated className="p-0 px-4">
               {logs.slice(0, 5).map((log) => (
-                <Card key={log.id} className="p-4">
-                  <AccessLogItem log={log} variant="card" />
-                </Card>
+                <AccessLogItem key={log.id} log={log} variant="row" />
               ))}
-            </StyledView>
+            </Card>
           )}
         </StyledView>
-      </StyledView>
+        </StyledView>
+      </FadeInView>
     </Screen>
   );
 }
 
 function HeroStat({ label, value }: { label: string; value: number }) {
   return (
-    <StyledView className="flex-1 rounded-xl bg-white/10 px-3 py-2.5">
-      <StyledText className="text-lg font-semibold text-primary-foreground">{value}</StyledText>
-      <StyledText className="text-[13px] text-primary-foreground/75">{label}</StyledText>
+    <StyledView className="flex-1 items-center px-2">
+      <StyledText className="text-xl font-semibold text-white">{value}</StyledText>
+      <StyledText className="mt-0.5 text-[12px] text-white/65">{label}</StyledText>
     </StyledView>
   );
 }
 
-function FeatureCard({
-  icon,
-  label,
-  value,
-  subtext,
-  onPress,
-}: {
-  icon: React.ReactNode;
-  label: string;
-  value: string;
-  subtext: string;
-  onPress: () => void;
-}) {
-  return (
-    <StyledPressable
-      onPress={onPress}
-      className="min-w-[46%] flex-1"
-      accessibilityRole="button"
-    >
-      <Card className="gap-3 p-4">
-        <StyledView className="flex-row items-start justify-between">
-          <StyledView className="h-10 w-10 items-center justify-center rounded-xl bg-accent">
-            {icon}
-          </StyledView>
-          <StyledText className="text-lg font-semibold text-foreground">{value}</StyledText>
-        </StyledView>
-        <StyledView>
-          <StyledText className="text-sm font-semibold text-foreground">{label}</StyledText>
-          <StyledText className="mt-0.5 text-[13px] text-muted-foreground">{subtext}</StyledText>
-        </StyledView>
-      </Card>
-    </StyledPressable>
-  );
-}
-
-function CompactAction({
+function QuickActionTile({
   icon,
   label,
   onPress,
+  badge = 0,
 }: {
   icon: React.ReactNode;
   label: string;
   onPress: () => void;
+  badge?: number;
 }) {
   return (
     <StyledPressable
       onPress={onPress}
-      className="flex-1 flex-row items-center justify-center gap-2 rounded-2xl border border-border bg-white px-3 py-3.5"
+      className="h-[50px] flex-1 flex-row items-center gap-2 rounded-xl border border-border bg-white px-2.5 active:bg-slate-50"
       accessibilityRole="button"
+      accessibilityLabel={badge > 0 ? `${label}, ${badge} unread` : label}
     >
-      <StyledView className="h-8 w-8 items-center justify-center rounded-full bg-accent">
+      <StyledView className="relative h-7 w-7 items-center justify-center rounded-lg bg-accent">
         {icon}
+        {badge > 0 ? (
+          <StyledView className="absolute -right-1.5 -top-1.5 min-w-[16px] items-center justify-center rounded-full border border-white bg-primary px-1">
+            <StyledText className="text-[9px] font-bold leading-[14px] text-white">
+              {badge > 99 ? '99+' : badge}
+            </StyledText>
+          </StyledView>
+        ) : null}
       </StyledView>
-      <StyledText className="text-sm font-medium text-foreground">{label}</StyledText>
+      <StyledText
+        className="flex-1 text-[12px] font-semibold leading-4 text-foreground"
+        numberOfLines={2}
+      >
+        {label}
+      </StyledText>
     </StyledPressable>
   );
 }

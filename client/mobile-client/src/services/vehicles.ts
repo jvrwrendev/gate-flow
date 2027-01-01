@@ -1,4 +1,5 @@
 import { api } from './api';
+import { imageForUpload, imageUriToDataUrl } from './media';
 import type { CreateVehiclePayload, Vehicle } from '@/src/types';
 
 export type PlateRecognitionStatus =
@@ -29,50 +30,54 @@ export type PlateRecognitionResult = {
   error?: string;
 };
 
-async function imageUriToDataUrl(uri: string): Promise<string> {
-  if (/^data:image\/(jpeg|jpg|png|webp|bmp);base64,/i.test(uri)) return uri;
+type ApiVehicle = {
+  id: string;
+  ownerId: string;
+  plateNumber: string;
+  type: string;
+  brand: string;
+  model: string;
+  color: string;
+  photoUrl: string | null;
+  status: string;
+  submittedAt: string;
+  reviewedAt: string | null;
+  rejectionReason: string | null;
+};
 
-  let base64 = '';
-  let detectedMime = '';
-  if (uri.startsWith('data:')) {
-    const comma = uri.indexOf(',');
-    base64 = comma >= 0 ? uri.slice(comma + 1) : '';
-    const header = comma >= 0 ? uri.slice(5, comma) : '';
-    detectedMime = header.split(';')[0].toLowerCase();
-  } else {
-    const response = await fetch(uri);
-    if (!response.ok) throw new Error('Unable to read the selected photo.');
-    const blob = await response.blob();
-    detectedMime = (blob.type || '').toLowerCase();
-    const result = await new Promise<string>((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(String(reader.result || ''));
-      reader.onerror = () => reject(new Error('Unable to read the selected photo.'));
-      reader.readAsDataURL(blob);
-    });
-    const comma = result.indexOf(',');
-    base64 = comma >= 0 ? result.slice(comma + 1) : result;
-    if (!detectedMime.startsWith('image/')) {
-      const resultHeader = /^data:([^;,]+)/i.exec(result)?.[1];
-      if (resultHeader) detectedMime = resultHeader.toLowerCase();
-    }
+function mapStatus(status: string): Vehicle['status'] {
+  switch (status) {
+    case 'pending_approval':
+      return 'PENDING_APPROVAL';
+    case 'approved':
+      return 'APPROVED';
+    case 'rejected':
+      return 'REJECTED';
+    case 'suspended':
+      return 'SUSPENDED';
+    case 'pending_verification':
+    default:
+      return 'PENDING_VERIFICATION';
   }
+}
 
-  if (!base64) {
-    throw new Error('Unable to read the selected photo.');
-  }
-
-  let mime = detectedMime.startsWith('image/') ? detectedMime : '';
-  if (!mime) {
-    const cleanUri = uri.split('?')[0].toLowerCase();
-    if (cleanUri.endsWith('.png')) mime = 'image/png';
-    else if (cleanUri.endsWith('.webp')) mime = 'image/webp';
-    else if (cleanUri.endsWith('.bmp')) mime = 'image/bmp';
-    else mime = 'image/jpeg';
-  }
-  if (mime === 'image/jpg') mime = 'image/jpeg';
-
-  return `data:${mime};base64,${base64.replace(/\s+/g, '')}`;
+function mapVehicle(row: ApiVehicle): Vehicle {
+  return {
+    id: row.id,
+    ownerId: row.ownerId,
+    plateNumber: row.plateNumber,
+    type: row.type as Vehicle['type'],
+    brand: row.brand,
+    model: row.model,
+    color: row.color,
+    photoUrl: row.photoUrl ?? undefined,
+    status: mapStatus(row.status),
+    submittedAt: row.submittedAt,
+    reviewedAt: row.reviewedAt ?? undefined,
+    rejectionReason:
+      row.rejectionReason ??
+      (row.status === 'suspended' ? 'This vehicle has been suspended by an administrator.' : undefined),
+  };
 }
 
 export async function recognizeVehiclePlate(
@@ -107,17 +112,37 @@ export function normalizeCompletePlate(value: string | null | undefined): string
 }
 
 export async function listVehicles(_ownerId: string): Promise<Vehicle[]> {
-  return [];
+  const res = await api.get<{ vehicles: ApiVehicle[] }>('/api/vehicles');
+  return (res.vehicles || []).map(mapVehicle);
 }
 
-export async function getVehicle(_id: string): Promise<Vehicle> {
-  throw new Error('Vehicle service is not connected yet.');
+export async function getVehicle(id: string): Promise<Vehicle> {
+  const res = await api.get<{ vehicle: ApiVehicle }>(`/api/vehicles/${encodeURIComponent(id)}`);
+  return mapVehicle(res.vehicle);
 }
 
-export async function createVehicle(_ownerId: string, _payload: CreateVehiclePayload): Promise<Vehicle> {
-  throw new Error('Vehicle service is not connected yet.');
+export async function createVehicle(_ownerId: string, payload: CreateVehiclePayload): Promise<Vehicle> {
+  const photo = await imageForUpload(payload.photoUrl);
+  const res = await api.post<{ vehicle: ApiVehicle }>('/api/vehicles', {
+    plateNumber: payload.plateNumber,
+    type: payload.type,
+    brand: payload.brand,
+    model: payload.model,
+    color: payload.color,
+    ...(photo ? { photo } : {}),
+  });
+  return mapVehicle(res.vehicle);
 }
 
-export async function updateVehicle(_id: string, _ownerId: string, _payload: CreateVehiclePayload): Promise<Vehicle> {
-  throw new Error('Vehicle service is not connected yet.');
+export async function updateVehicle(id: string, _ownerId: string, payload: CreateVehiclePayload): Promise<Vehicle> {
+  const photo = await imageForUpload(payload.photoUrl);
+  const res = await api.put<{ vehicle: ApiVehicle }>(`/api/vehicles/${encodeURIComponent(id)}`, {
+    plateNumber: payload.plateNumber,
+    type: payload.type,
+    brand: payload.brand,
+    model: payload.model,
+    color: payload.color,
+    ...(photo ? { photo } : {}),
+  });
+  return mapVehicle(res.vehicle);
 }

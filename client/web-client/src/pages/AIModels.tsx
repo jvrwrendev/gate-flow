@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/Button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card'
 import { PageHeader } from '@/components/shared/PageHeader'
 import { detectionApi, type AiModelRow } from '@/services/detectionApi'
+import { AIModelsSkeleton } from '@/components/shared/PageSkeletons'
 
 export function AIModels() {
   const navigate = useNavigate()
@@ -36,6 +37,10 @@ export function AIModels() {
   return <div className="space-y-5">
     <PageHeader title="AI Model Management" description="Configured detection models and live inference runtime status from the backend API." actions={<Button variant="outline" onClick={load}><RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />Refresh</Button>} />
 
+    {loading && models.length === 0 ? (
+      <AIModelsSkeleton />
+    ) : (
+    <>
     <Card>
       <CardHeader>
         <div>
@@ -82,5 +87,7 @@ export function AIModels() {
         </div>
       </CardContent>
     </Card>
+    </>
+    )}
   </div>
 }

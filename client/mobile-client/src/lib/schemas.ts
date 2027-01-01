@@ -1,14 +1,6 @@
 import { z } from 'zod';
 import { REGISTRATION_VEHICLE_TYPES } from '@/src/data/vehicleCatalog';
-
-const VEHICLE_TYPE_OPTIONS = [
-  'Car',
-  'Motorcycle',
-  'SUV',
-  'Truck',
-  'Van',
-  'Other',
-] as const;
+import { VEHICLE_TYPES } from '@/src/lib/constants';
 
 export const loginSchema = z.object({
   email: z.string().email('Please enter a valid email address.'),
@@ -62,7 +54,7 @@ export type ForgotPasswordSchema = z.infer<typeof forgotPasswordSchema>;
 
 export const vehicleSchema = z.object({
   plateNumber: z.string().min(3, 'Plate number is required.'),
-  type: z.enum(VEHICLE_TYPE_OPTIONS),
+  type: z.enum(VEHICLE_TYPES),
   brand: z.string().min(1, 'Brand is required.'),
   model: z.string().min(1, 'Model is required.'),
   color: z.string().min(1, 'Color is required.'),
@@ -73,7 +65,7 @@ export type VehicleSchema = z.infer<typeof vehicleSchema>;
 
 export const registerVehicleSchema = z.object({
   plateNumber: z.string().trim().min(3, 'Plate number is required.'),
-  type: z.enum(REGISTRATION_VEHICLE_TYPES, {
+  type: z.enum(VEHICLE_TYPES, {
     error: 'Please select a vehicle type.',
   }),
   brand: z.string().min(1, 'Brand is required.'),

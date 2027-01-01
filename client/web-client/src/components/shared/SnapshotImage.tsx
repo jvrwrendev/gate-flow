@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api } from '@/services/api'
+import { Skeleton } from '@/components/ui/Skeleton'
 import { cn } from '@/lib/utils'
 
 // Camera snapshots are protected by the same optional API bearer token as the rest of /api.
@@ -51,14 +52,22 @@ export function SnapshotImage({
 
   const loading = loadedSrc !== src
   return (
-    <img
-      ref={imageRef}
-      src={blobUrl || undefined}
-      alt={alt}
-      className={cn(className, loading && 'opacity-0')}
-      data-snapshot-state={loading ? 'loading' : blobUrl ? 'loaded' : 'error'}
-      onLoad={onLoad}
-      onError={() => { if (blobUrl) onError?.() }}
-    />
+    <>
+      {loading && (
+        <Skeleton
+          className="absolute inset-0 rounded-none border-0 bg-slate-800"
+          aria-label={`Loading ${alt}`}
+        />
+      )}
+      <img
+        ref={imageRef}
+        src={blobUrl || undefined}
+        alt={alt}
+        className={cn(className, 'transition-opacity duration-200', loading && 'opacity-0')}
+        data-snapshot-state={loading ? 'loading' : blobUrl ? 'loaded' : 'error'}
+        onLoad={onLoad}
+        onError={() => { if (blobUrl) onError?.() }}
+      />
+    </>
   )
 }

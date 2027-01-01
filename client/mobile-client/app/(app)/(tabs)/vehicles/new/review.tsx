@@ -1,9 +1,10 @@
 import { useMemo, useState } from 'react';
 import { Image, useWindowDimensions } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { AlertCircle, Info } from 'lucide-react-native';
+import { AlertCircle, Info, ShieldCheck } from 'lucide-react-native';
 import { StyledText, StyledView } from '@/src/components/ui/core';
 import { Button } from '@/src/components/ui/button';
+import { Card } from '@/src/components/ui/card';
 import { Screen } from '@/src/components/layout/screen';
 import { ScreenHeader } from '@/src/components/layout/screen-header';
 import { BottomActionBar } from '@/src/components/layout/bottom-action-bar';
@@ -81,7 +82,10 @@ export default function ReviewVehicleScreen() {
     try {
       const created = await vehiclesService.createVehicle(user.id, vehicle);
       router.dismissTo('/vehicles');
-      router.push(`/vehicles/${created.id}`);
+      router.push({
+        pathname: '/vehicles/[id]',
+        params: { id: created.id, saved: 'registered' },
+      });
     } catch (e) {
       setSubmitError(e instanceof Error ? e.message : 'Failed to register vehicle');
     } finally {
@@ -92,6 +96,7 @@ export default function ReviewVehicleScreen() {
   return (
     <Screen
       scroll
+      className="bg-surface"
       footer={
         <BottomActionBar>
           <StyledView className={stackActions ? 'gap-3' : 'flex-row gap-3'}>
@@ -123,12 +128,26 @@ export default function ReviewVehicleScreen() {
           subtitle="Check your vehicle information before confirming registration."
           showBack
           onBack={handleBackToEdit}
-          className="mb-6"
+          className="mb-5"
         />
+
+        <StyledView className="mb-5 flex-row items-center gap-3 rounded-2xl border border-primary/15 bg-accent px-4 py-3.5">
+          <StyledView className="h-10 w-10 items-center justify-center rounded-xl bg-white">
+            <ShieldCheck size={20} color="#087FE8" />
+          </StyledView>
+          <StyledView className="flex-1">
+            <StyledText className="text-[12px] font-semibold uppercase tracking-[1px] text-primary">
+              Step 2 of 2
+            </StyledText>
+            <StyledText className="mt-0.5 text-[13px] leading-5 text-accent-foreground">
+              Confirm your details to submit this vehicle for gate access approval.
+            </StyledText>
+          </StyledView>
+        </StyledView>
 
         <StyledView className="gap-4">
           {!vehicle ? (
-            <StyledView className="rounded-xl border border-destructive/20 bg-destructive/5 px-4 py-4">
+            <Card className="border-0 border-destructive/20 bg-destructive/5 p-4">
               <StyledView className="flex-row items-start gap-2.5">
                 <AlertCircle size={18} color="#DC2626" style={{ marginTop: 1 }} />
                 <StyledView className="flex-1">
@@ -140,10 +159,10 @@ export default function ReviewVehicleScreen() {
                   </StyledText>
                 </StyledView>
               </StyledView>
-            </StyledView>
+            </Card>
           ) : (
             <>
-              <StyledView className="overflow-hidden rounded-xl border border-border bg-background">
+              <Card className="border-0 overflow-hidden p-0">
                 {vehicle.photoUrl ? (
                   <Image
                     source={{ uri: vehicle.photoUrl }}
@@ -170,9 +189,9 @@ export default function ReviewVehicleScreen() {
                     isLast
                   />
                 </StyledView>
-              </StyledView>
+              </Card>
 
-              <StyledView className="flex-row items-start gap-2.5 rounded-xl border border-primary/15 bg-accent px-4 py-3">
+              <StyledView className="flex-row items-start gap-2.5 rounded-2xl border border-primary/15 bg-accent px-4 py-3.5">
                 <Info size={18} color="#087FE8" style={{ marginTop: 1 }} />
                 <StyledText className="flex-1 text-sm leading-5 text-accent-foreground">
                   Review your details carefully. Use Back to Edit to make changes before confirming
@@ -183,7 +202,7 @@ export default function ReviewVehicleScreen() {
           )}
 
           {submitError ? (
-            <StyledView className="flex-row items-start gap-2.5 rounded-xl border border-destructive/20 bg-destructive/5 px-4 py-3">
+            <StyledView className="flex-row items-start gap-2.5 rounded-2xl border border-destructive/20 bg-destructive/5 px-4 py-3.5">
               <AlertCircle size={18} color="#DC2626" style={{ marginTop: 1 }} />
               <StyledText className="flex-1 text-sm leading-5 text-destructive">
                 {submitError}

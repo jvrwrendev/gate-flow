@@ -1,4 +1,5 @@
 import Constants from 'expo-constants';
+import { supabase } from './supabase';
 
 function resolveApiBaseUrl(): string {
   const configured = (process.env.EXPO_PUBLIC_API_BASE_URL || '').trim().replace(/\/$/, '');
@@ -28,6 +29,16 @@ export class ApiError extends Error {
   }
 }
 
+async function authHeader(): Promise<string | null> {
+  if (!supabase) return null;
+  try {
+    const { data } = await supabase.auth.getSession();
+    return data.session?.access_token || null;
+  } catch {
+    return null;
+  }
+}
+
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   if (!BASE) {
     throw new Error('API is not configured. Set EXPO_PUBLIC_API_BASE_URL.');
@@ -36,6 +47,8 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   if (!headers.has('Content-Type') && init.body && !(init.body instanceof FormData)) {
     headers.set('Content-Type', 'application/json');
   }
+  const token = await authHeader();
+  if (token) headers.set('Authorization', `Bearer ${token}`);
   const res = await fetch(`${BASE}${path}`, { ...init, headers });
   const text = await res.text();
   let data: any = null;

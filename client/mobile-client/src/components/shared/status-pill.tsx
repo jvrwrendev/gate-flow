@@ -10,10 +10,12 @@ const approvalMap: Record<ApprovalStatus, { label: string; variant: React.Compon
   PENDING_APPROVAL: { label: 'Pending Approval', variant: 'secondary' },
   APPROVED: { label: 'Approved', variant: 'success' },
   REJECTED: { label: 'Rejected', variant: 'destructive' },
+  SUSPENDED: { label: 'Suspended', variant: 'destructive' },
 };
 
 const passMap: Record<PassStatus, { label: string; variant: React.ComponentProps<typeof Badge>['variant'] }> = {
   PENDING: { label: 'Pending', variant: 'warning' },
+  UNDER_REVIEW: { label: 'Under Review', variant: 'warning' },
   APPROVED: { label: 'Approved', variant: 'success' },
   REJECTED: { label: 'Rejected', variant: 'destructive' },
   USED: { label: 'Used', variant: 'secondary' },

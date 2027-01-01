@@ -4,7 +4,7 @@ import { useRouter } from 'expo-router';
 import { useForm, Controller } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import { Check, IdCard, ShieldCheck } from 'lucide-react-native';
+import { IdCard, ShieldCheck } from 'lucide-react-native';
 import { StyledPressable, StyledView, StyledText } from '@/src/components/ui/core';
 import { Badge } from '@/src/components/ui/badge';
 import { Button } from '@/src/components/ui/button';
@@ -15,6 +15,7 @@ import { Screen } from '@/src/components/layout/screen';
 import { BottomActionBar } from '@/src/components/layout/bottom-action-bar';
 import { ScreenHeader } from '@/src/components/layout/screen-header';
 import { ImageUploadField } from '@/src/components/shared/image-upload-field';
+import { TopToast } from '@/src/components/shared/top-toast';
 import { useAuth } from '@/src/context/AuthContext';
 
 const GENDER_OPTIONS = [
@@ -159,10 +160,18 @@ export default function PersonalInfoScreen() {
     <Screen
       scroll
       keyboardShouldPersistTaps="handled"
+      toast={
+        <TopToast
+          visible={saved}
+          title="Saved successfully"
+          message="Your personal information has been updated."
+          onDismiss={() => setSaved(false)}
+        />
+      }
       footer={
         activeTab === 'personal' ? (
           <BottomActionBar>
-            <StyledView className="flex-row justify-between gap-3">
+            <StyledView className="flex-row gap-3">
               <Button
                 variant="outline"
                 className="flex-1"
@@ -183,13 +192,15 @@ export default function PersonalInfoScreen() {
         ) : undefined
       }
     >
-      <StyledView className="gap-5 px-5 pt-4">
+      <StyledView className="px-5 pt-4">
         <ScreenHeader
           title="Personal information"
           subtitle="Your registration details and account profile"
           showBack
+          className="mb-6"
         />
 
+        <StyledView className="gap-4">
         <StyledView className="flex-row rounded-xl border border-border bg-slate-100 p-1">
           <StyledPressable
             onPress={() => setActiveTab('personal')}
@@ -226,7 +237,7 @@ export default function PersonalInfoScreen() {
         </StyledView>
 
         {activeTab === 'personal' ? (
-          <StyledView className="gap-5">
+          <StyledView className="gap-4">
           <Controller
             control={control}
             name="profileImageUri"
@@ -312,13 +323,6 @@ export default function PersonalInfoScreen() {
             <ControlledInput control={control} name="unit" invalid={!!errors.unit} />
           </FormField>
 
-          {saved ? (
-            <StyledView className="flex-row items-center justify-center gap-2 rounded-xl border border-success/20 bg-success/10 py-2.5">
-              <Check size={16} color="#16a34a" />
-              <StyledText className="text-sm font-medium text-foreground">Saved successfully</StyledText>
-            </StyledView>
-          ) : null}
-
           {saveError ? (
             <StyledText className="rounded-xl border border-destructive/20 bg-destructive/5 px-4 py-3 text-sm text-destructive">
               {saveError}
@@ -327,7 +331,7 @@ export default function PersonalInfoScreen() {
           </StyledView>
         ) : (
           <StyledView className="gap-4">
-            <StyledView className="gap-3 rounded-2xl border border-border bg-white p-4">
+            <StyledView className="gap-3">
               <StyledView className="flex-row items-center justify-between gap-3">
                 <StyledView className="flex-1 flex-row items-center gap-2.5">
                   <ShieldCheck size={19} color="#087FE8" />
@@ -348,7 +352,7 @@ export default function PersonalInfoScreen() {
             </StyledView>
 
             {hasIdentityInfo ? (
-              <StyledView className="gap-4 rounded-2xl border border-border bg-white p-4">
+              <StyledView className="gap-4">
                 <StyledView className="flex-row items-center gap-3 rounded-xl bg-slate-50 px-3.5 py-3">
                   <IdCard size={19} color="#475569" />
                   <StyledView className="flex-1">
@@ -373,6 +377,7 @@ export default function PersonalInfoScreen() {
             )}
           </StyledView>
         )}
+        </StyledView>
       </StyledView>
 
       <Modal

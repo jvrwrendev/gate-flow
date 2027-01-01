@@ -1,7 +1,7 @@
 import { useState, useMemo } from 'react'
 import { ChevronLeft, ChevronRight, ChevronsUpDown, ChevronUp, ChevronDown, SearchX } from 'lucide-react'
 import { cn } from '@/lib/utils'
-import { Skeleton } from '@/components/ui/Skeleton'
+import { SkeletonTable } from '@/components/ui/Skeleton'
 import { Button } from '@/components/ui/Button'
 
 interface Column<T> {
@@ -53,10 +53,8 @@ export function DataTable<T extends { id: string }>({
 
   if (loading) {
     return (
-      <div className="space-y-3 p-5">
-        {Array.from({ length: 5 }).map((_, i) => (
-          <Skeleton key={i} className="h-10 w-full" />
-        ))}
+      <div className="animate-fade-in">
+        <SkeletonTable rows={5} columns={Math.max(2, Math.min(columns.length, 8))} />
       </div>
     )
   }
@@ -74,7 +72,7 @@ export function DataTable<T extends { id: string }>({
   }
 
   return (
-    <div>
+    <div className="animate-fade-in">
       <div className="overflow-x-auto">
         <table className="w-full min-w-[720px] border-collapse text-left">
           <thead>

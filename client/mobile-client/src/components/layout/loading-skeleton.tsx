@@ -1,21 +1,25 @@
-import * as React from 'react';
 import { StyledView } from '@/src/components/ui/core';
+import { SkeletonList, SkeletonProvider } from '@/src/components/ui/skeleton';
 import { cn } from '@/src/lib/utils';
+
+export * from '@/src/components/ui/skeleton';
 
 interface LoadingSkeletonProps {
   count?: number;
   className?: string;
 }
 
+/**
+ * @deprecated Prefer the layout-matched skeletons in
+ * `@/src/components/layout/screen-skeletons` so loading placeholders mirror
+ * the real screen layout without shifting content.
+ */
 export function LoadingSkeleton({ count = 3, className }: LoadingSkeletonProps) {
   return (
-    <StyledView className={cn('gap-4 p-4', className)}>
-      {Array.from({ length: count }).map((_, i) => (
-        <StyledView
-          key={i}
-          className="h-24 rounded-xl border border-border bg-muted"
-        />
-      ))}
-    </StyledView>
+    <SkeletonProvider>
+      <StyledView className={cn('p-4', className)}>
+        <SkeletonList count={count} />
+      </StyledView>
+    </SkeletonProvider>
   );
 }

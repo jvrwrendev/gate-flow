@@ -3,7 +3,7 @@ import { useRouter } from 'expo-router';
 import { useForm, Controller } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import { Eye, EyeOff, CheckCircle2 } from 'lucide-react-native';
+import { Eye, EyeOff } from 'lucide-react-native';
 import { StyledView, StyledText, StyledPressable } from '@/src/components/ui/core';
 import { Button } from '@/src/components/ui/button';
 import { Muted } from '@/src/components/ui/typography';
@@ -12,6 +12,7 @@ import { FormField } from '@/src/components/layout/form-field';
 import { Screen } from '@/src/components/layout/screen';
 import { BottomActionBar } from '@/src/components/layout/bottom-action-bar';
 import { ScreenHeader } from '@/src/components/layout/screen-header';
+import { TopToast } from '@/src/components/shared/top-toast';
 
 const schema = z
   .object({
@@ -65,6 +66,14 @@ export default function ChangePasswordScreen() {
   return (
     <Screen
       scroll
+      toast={
+        <TopToast
+          visible={saved}
+          title="Saved successfully"
+          message="Your password has been updated."
+          onDismiss={() => setSaved(false)}
+        />
+      }
       footer={
         <BottomActionBar>
           <Button className="w-full" loading={isSubmitting} onPress={() => handleSubmit(onSubmit)()}>
@@ -79,15 +88,6 @@ export default function ChangePasswordScreen() {
           subtitle="Update your password to keep your account secure"
           showBack
         />
-
-        {saved ? (
-          <StyledView className="flex-row items-center gap-2 rounded-2xl border border-success/20 bg-success/10 p-4">
-            <CheckCircle2 size={18} color="#16a34a" />
-            <StyledText className="flex-1 text-sm font-medium text-foreground">
-              Password updated successfully.
-            </StyledText>
-          </StyledView>
-        ) : null}
 
         <StyledView className="gap-4">
           <FormField label="Current password" error={errors.currentPassword?.message}>

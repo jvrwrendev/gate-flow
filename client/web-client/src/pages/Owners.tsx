@@ -22,7 +22,7 @@ const schema = z.object({ name: z.string().min(2), email: z.string().email(), ph
 type V = z.infer<typeof schema>
 export function Owners() {
   const navigate = useNavigate()
-  const { data } = useApp(); const { toast } = useToast()
+  const { data, registrationLoading } = useApp(); const { toast } = useToast()
   const [search, setSearch] = useState(''); const [modal, setModal] = useState<'add'|'edit'|null>(null); const [deleteId, setDeleteId] = useState<string | null>(null)
   const form = useForm<V>({ resolver: zodResolver(schema), defaultValues: { name: '', email: '', phone: '+63 ', address: '', status: 'Active' } })
   const filtered = useMemo(() => data.owners.filter(o => !search || o.name.toLowerCase().includes(search.toLowerCase()) || o.email.toLowerCase().includes(search.toLowerCase()) || o.phone.includes(search)), [data.owners, search])
@@ -36,7 +36,7 @@ export function Owners() {
   return <div className="space-y-5">
     <PageHeader title="Vehicle Owners" description="Manage vehicle owners, contact information, and linked vehicle records." actions={<Button onClick={openAdd}><Plus className="h-4 w-4" />Add Owner</Button>} />
     <Card><CardContent className="space-y-4"><div className="relative max-w-md"><Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" /><Input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search owners..." className="pl-9" /></div>
-      <DataTable data={filtered} onRowClick={o=>navigate(`/owners/${o.id}`)} emptyTitle="No vehicle owners found" emptyDescription="Owner records are read-only until a vehicle-owner backend API is connected." columns={[
+      <DataTable data={filtered} loading={registrationLoading} onRowClick={o=>navigate(`/owners/${o.id}`)} emptyTitle="No vehicle owners found" emptyDescription="Owner records are read-only until a vehicle-owner backend API is connected." columns={[
         { key:'name', header:'Owner', render:o=><div className="flex items-center gap-3"><div className="flex h-9 w-9 items-center justify-center rounded-full bg-blue-50 text-blue-600"><User className="h-4 w-4" /></div><div><p className="font-medium text-slate-900">{o.name}</p><p className="text-xs text-slate-500">{o.email}</p></div></div>, value:o=>o.name },
         { key:'phone', header:'Contact', render:o=>o.phone, value:o=>o.phone },
         { key:'address', header:'Address', render:o=>o.address, value:o=>o.address },

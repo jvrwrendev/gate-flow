@@ -10,6 +10,7 @@ import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
 import { Field, Textarea } from '@/components/ui/Field'
 import { PageHeader } from '@/components/shared/PageHeader'
 import { ImagePreviewDialog } from '@/components/shared/ImagePreviewDialog'
+import { DetailWithImagesSkeleton } from '@/components/shared/PageSkeletons'
 import {
   deleteRegistrationRequest,
   fetchRegistrationRequest,
@@ -129,6 +130,7 @@ export function RegistrationRequestDetails() {
   }
 
   if (!request) {
+    if (loading) return <DetailWithImagesSkeleton images={3} />
     return (
       <div className="space-y-5">
         <PageHeader
@@ -138,8 +140,8 @@ export function RegistrationRequestDetails() {
         />
         <Card>
           <CardContent className="flex flex-col items-center gap-3 py-10 text-center text-sm text-slate-500">
-            <p>{loading ? 'Loading registration request...' : (error || 'Registration request not available.')}</p>
-            {!loading && error && <Button variant="outline" size="sm" onClick={() => void load()}><RefreshCw className="h-4 w-4" />Retry</Button>}
+            <p>{error || 'Registration request not available.'}</p>
+            {error && <Button variant="outline" size="sm" onClick={() => void load()}><RefreshCw className="h-4 w-4" />Retry</Button>}
           </CardContent>
         </Card>
       </div>

@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { useRouter } from 'expo-router';
-import { StyledView, StyledActivityIndicator } from '@/src/components/ui/core';
+import { AuthBootstrapSkeleton } from '@/src/components/layout/screen-skeletons';
 import { useAuth } from '@/src/context/AuthContext';
 
 export default function Index() {
@@ -12,9 +12,5 @@ export default function Index() {
     router.replace(isAuthenticated ? '/(app)/(tabs)' : '/(auth)/welcome');
   }, [isAuthenticated, isLoading, router]);
 
-  return (
-    <StyledView className="flex-1 items-center justify-center bg-background">
-      <StyledActivityIndicator size="large" color="#087FE8" />
-    </StyledView>
-  );
+  return <AuthBootstrapSkeleton />;
 }

@@ -7,13 +7,18 @@ import { Button } from '@/components/ui/Button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card'
 import { PageHeader } from '@/components/shared/PageHeader'
 import { DetailField, DetailGrid, DetailSection } from '@/components/shared/DetailField'
+import { DetailPageSkeleton } from '@/components/shared/PageSkeletons'
 
 export function OwnerDetails() {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
-  const { data } = useApp()
+  const { data, registrationLoading } = useApp()
   const owner = useMemo(() => data.owners.find(o => o.id === id), [data.owners, id])
   const linkedCount = useMemo(() => data.vehicles.filter(v => v.ownerId === id).length, [data.vehicles, id])
+
+  if (!owner && registrationLoading) {
+    return <DetailPageSkeleton fields={7} />
+  }
 
   if (!owner) {
     return (

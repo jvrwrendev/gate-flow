@@ -8,6 +8,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card'
 import { PageHeader } from '@/components/shared/PageHeader'
 import { CameraPlaceholder } from '@/components/shared/VehicleImage'
 import { DetailField, DetailGrid, DetailSection } from '@/components/shared/DetailField'
+import { DetailPageSkeleton } from '@/components/shared/PageSkeletons'
 
 function formatDate(value?: string) {
   if (!value) return '—'
@@ -19,8 +20,12 @@ function formatDate(value?: string) {
 export function CameraDetails() {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
-  const { data } = useApp()
+  const { data, infrastructureLoading } = useApp()
   const camera = useMemo(() => data.cameras.find(c => c.id === id), [data.cameras, id])
+
+  if (!camera && infrastructureLoading) {
+    return <DetailPageSkeleton showImage imageAspect="aspect-video" fields={10} />
+  }
 
   if (!camera) {
     return (

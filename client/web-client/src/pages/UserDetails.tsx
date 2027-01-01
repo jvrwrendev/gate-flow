@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/Button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card'
 import { PageHeader } from '@/components/shared/PageHeader'
 import { DetailField, DetailGrid, DetailSection } from '@/components/shared/DetailField'
+import { DetailPageSkeleton } from '@/components/shared/PageSkeletons'
 
 function formatDate(value?: string) {
   if (!value || value === '—') return '—'
@@ -30,12 +31,7 @@ export function UserDetails() {
   const user = useMemo(() => data.admins.find(u => u.id === id), [data.admins, id])
 
   if (profilesLoading && !user) {
-    return (
-      <div className="space-y-5">
-        <PageHeader title="Loading User" description="Loading administrator profile from Supabase." />
-        <Card><CardContent className="py-10 text-center text-sm text-slate-500">Loading...</CardContent></Card>
-      </div>
-    )
+    return <DetailPageSkeleton fields={9} />
   }
 
   if (!user) {

@@ -14,6 +14,7 @@ import { usePermissions } from '@/hooks/usePermissions'
 import { cn } from '@/lib/utils'
 import { gateFromApi } from '@/context/AppContext'
 import { detectionApi } from '@/services/detectionApi'
+import { GateCardsSkeleton } from '@/components/shared/PageSkeletons'
 
 function GateCard({
   gate,
@@ -185,7 +186,7 @@ function GateCard({
 }
 
 export function Gates() {
-  const { data } = useApp()
+  const { data, infrastructureLoading } = useApp()
   const { user: actor, hasPermission } = usePermissions()
   const canOperate = hasPermission('gateControl:operate')
   const canManage = hasPermission('gates:manage')
@@ -193,7 +194,9 @@ export function Gates() {
   return (
     <div className="space-y-5">
       <PageHeader title="Barrier Gate Management" description="Monitor and control barrier gates exposed by the backend API." />
-      {data.gates.length === 0 ? (
+      {infrastructureLoading && data.gates.length === 0 ? (
+        <GateCardsSkeleton cards={2} />
+      ) : data.gates.length === 0 ? (
         <Card>
           <CardContent className="py-12 text-center text-sm text-slate-500">
             No barrier gates are loaded from the API yet.

@@ -1,9 +1,9 @@
 import { useMemo, useState } from 'react';
-import { Image, Modal, Pressable, ScrollView } from 'react-native';
+import { Image } from 'react-native';
 import { Link, useRouter } from 'expo-router';
 import { useForm, Controller } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { AlertCircle, CheckCircle2, ChevronLeft, Eye, EyeOff, UserPlus, X } from 'lucide-react-native';
+import { AlertCircle, CheckCircle2, ChevronLeft, Eye, EyeOff, UserPlus } from 'lucide-react-native';
 import { StyledPressable, StyledText, StyledView } from '@/src/components/ui/core';
 import { Button } from '@/src/components/ui/button';
 import { H1, Muted } from '@/src/components/ui/typography';
@@ -13,6 +13,7 @@ import { Label } from '@/src/components/ui/label';
 import { FormField } from '@/src/components/layout/form-field';
 import { Screen } from '@/src/components/layout/screen';
 import { ImageUploadField } from '@/src/components/shared/image-upload-field';
+import { TopToast } from '@/src/components/shared/top-toast';
 import { useAuth } from '@/src/context/AuthContext';
 import { registerSchema, type RegisterSchema } from '@/src/lib/schemas';
 
@@ -33,12 +34,10 @@ const STEPS = [
   { id: 1, title: 'Personal information' },
   { id: 2, title: 'Identity verification' },
   { id: 3, title: 'Account security' },
+  { id: 4, title: 'Review' },
 ] as const;
 
-// Testing only: set to true to show the confirmation dialog before submitting.
-const SHOW_CONFIRMATION_DIALOG = false;
-
-type StepId = 1 | 2 | 3;
+type StepId = 1 | 2 | 3 | 4;
 
 function formatIdType(value?: string) {
   if (value === 'national_id') return 'National ID';
@@ -52,10 +51,10 @@ export default function RegisterScreen() {
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
+  const [successToast, setSuccessToast] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [step, setStep] = useState<StepId>(1);
-  const [confirmOpen, setConfirmOpen] = useState(false);
 
   const {
     control,
@@ -85,45 +84,43 @@ export default function RegisterScreen() {
   const canGoNext = async () => {
     if (step === 1) return trigger(['name', 'email', 'phone', 'gender']);
     if (step === 2) return trigger(['profileImageUri', 'idType', 'idImageUri', 'idBackImageUri']);
-    return trigger(['password', 'confirmPassword']);
+    if (step === 3) return trigger(['password', 'confirmPassword']);
+    return trigger(['name', 'email', 'phone', 'gender', 'profileImageUri', 'idType', 'idImageUri', 'idBackImageUri', 'password', 'confirmPassword']);
   };
 
   const goNext = async () => {
+    setError(null);
     const ok = await canGoNext();
     if (!ok) return;
-    if (step < 3) setStep((s) => (s + 1) as StepId);
+    if (step < 4) setStep((s) => (s + 1) as StepId);
   };
 
   const goBack = () => {
+    setError(null);
     if (step > 1) setStep((s) => (s - 1) as StepId);
     else router.back();
-  };
-
-  const openConfirmation = async () => {
-    setError(null);
-    const ok = await trigger(['name', 'email', 'phone', 'gender', 'profileImageUri', 'idType', 'idImageUri', 'idBackImageUri', 'password', 'confirmPassword']);
-    if (!ok) return;
-    setConfirmOpen(true);
   };
 
   const onSubmit = async (data: RegisterSchema) => {
     setError(null);
     setSuccess(null);
+    setSuccessToast(false);
     try {
       const result = await register({ ...data, phone: `+63${data.phone}` });
-      setConfirmOpen(false);
       if (result.status === 'pending_review') {
         setSuccess(result.message);
+        setSuccessToast(true);
         return;
       }
+      setSuccessToast(true);
       router.replace('/');
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Registration failed');
-      setConfirmOpen(false);
     }
   };
 
   const summary = useMemo(() => {
+    if (step !== 4) return null;
     const v = getValues();
     return {
       name: v.name || '—',
@@ -136,7 +133,7 @@ export default function RegisterScreen() {
       idBackImageUri: v.idBackImageUri || '',
     };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [confirmOpen, step]);
+  }, [step]);
 
   return (
     <Screen
@@ -144,6 +141,14 @@ export default function RegisterScreen() {
       className="bg-background"
       keyboardShouldPersistTaps="handled"
       contentContainerStyle={{ flexGrow: 1, paddingTop: 20, paddingBottom: 40 }}
+      toast={
+        <TopToast
+          visible={successToast}
+          title="Registered successfully"
+          message={success ?? 'Your account has been submitted for review.'}
+          onDismiss={() => setSuccessToast(false)}
+        />
+      }
     >
       <StyledView className="w-full max-w-[480px] flex-1 self-center px-6">
         <StyledPressable
@@ -432,23 +437,74 @@ export default function RegisterScreen() {
             </StyledView>
           ) : null}
 
+          {!success && step === 4 && summary ? (
+            <StyledView className="gap-5">
+              <StyledView className="gap-1">
+                <StyledText className="text-lg font-semibold text-foreground">Review details</StyledText>
+                <StyledText className="text-[15px] leading-6 text-muted-foreground">
+                  Check your information before submitting your account for admin approval.
+                </StyledText>
+              </StyledView>
+
+              <StyledView className="items-center gap-3 py-2">
+                {summary.profileImageUri ? (
+                  <Image source={{ uri: summary.profileImageUri }} style={{ width: 96, height: 96, borderRadius: 48 }} />
+                ) : (
+                  <StyledView className="h-24 w-24 items-center justify-center rounded-full bg-muted/40">
+                    <StyledText className="text-sm text-muted-foreground">No photo</StyledText>
+                  </StyledView>
+                )}
+                <StyledView className="items-center">
+                  <StyledText className="text-lg font-semibold text-foreground">{summary.name}</StyledText>
+                  <StyledText className="text-[15px] text-muted-foreground">{summary.email}</StyledText>
+                </StyledView>
+              </StyledView>
+
+              <SummaryRow label="Full name" value={summary.name} />
+              <SummaryRow label="Email address" value={summary.email} />
+              <SummaryRow label="Phone number" value={summary.phone} />
+              <SummaryRow label="Gender" value={summary.gender} />
+              <SummaryRow label="Valid ID type" value={summary.idType} />
+
+              <StyledView className="gap-2">
+                <StyledText className="text-[14px] font-medium text-muted-foreground">Valid ID front photo</StyledText>
+                {summary.idImageUri ? (
+                  <Image source={{ uri: summary.idImageUri }} style={{ width: '100%', height: 190, borderRadius: 12 }} resizeMode="cover" />
+                ) : (
+                  <StyledText className="text-[15px] text-foreground">—</StyledText>
+                )}
+              </StyledView>
+
+              <StyledView className="gap-2">
+                <StyledText className="text-[14px] font-medium text-muted-foreground">Valid ID back photo</StyledText>
+                {summary.idBackImageUri ? (
+                  <Image source={{ uri: summary.idBackImageUri }} style={{ width: '100%', height: 190, borderRadius: 12 }} resizeMode="cover" />
+                ) : (
+                  <StyledText className="text-[15px] text-foreground">—</StyledText>
+                )}
+              </StyledView>
+
+              <StyledView className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3">
+                <StyledText className="text-[14px] leading-5 text-amber-800">
+                  By submitting, your account request will be sent for System Admin or Super Admin review. You can sign in after approval.
+                </StyledText>
+              </StyledView>
+            </StyledView>
+          ) : null}
+
           {!success ? (
             <StyledView className="flex-row items-center justify-between gap-3 pt-2">
               <Button variant="outline" size="lg" onPress={goBack} className="flex-1">
                 Back
               </Button>
 
-              {step < 3 ? (
+              {step < 4 ? (
                 <Button size="lg" onPress={() => void goNext()} className="flex-1">
                   Continue
                 </Button>
-              ) : SHOW_CONFIRMATION_DIALOG ? (
-                <Button size="lg" onPress={() => void openConfirmation()} className="flex-1">
-                  Review details
-                </Button>
               ) : (
                 <Button size="lg" loading={isLoading} disabled={isLoading} onPress={() => handleSubmit(onSubmit)()} className="flex-1">
-                  Create account
+                  Submit registration
                 </Button>
               )}
             </StyledView>
@@ -464,122 +520,53 @@ export default function RegisterScreen() {
           </StyledView>
         </StyledView>
       </StyledView>
-
-      {SHOW_CONFIRMATION_DIALOG ? (
-      <Modal visible={confirmOpen} transparent animationType="fade" onRequestClose={() => setConfirmOpen(false)}>
-        <StyledView className="flex-1 justify-end bg-black/40">
-          <Pressable style={{ flex: 1 }} onPress={() => setConfirmOpen(false)} />
-          <StyledView className="max-h-[88%] rounded-t-3xl border-t border-border bg-background px-5 pb-8 pt-4">
-            <StyledView className="mb-4 flex-row items-start justify-between">
-              <StyledView className="flex-1 pr-4">
-                <StyledText className="text-xl font-semibold text-foreground">Confirm registration details</StyledText>
-                <StyledText className="mt-1 text-[15px] leading-6 text-muted-foreground">
-                  Review your information before submitting your account for admin approval.
-                </StyledText>
-              </StyledView>
-              <StyledPressable
-                onPress={() => setConfirmOpen(false)}
-                accessibilityRole="button"
-                accessibilityLabel="Close"
-                className="h-10 w-10 items-center justify-center rounded-full bg-muted/40"
-              >
-                <X size={20} color="#334155" />
-              </StyledPressable>
-            </StyledView>
-
-            <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 12 }}>
-              <StyledView className="gap-5">
-                <StyledView className="items-center gap-3 py-2">
-                  {summary.profileImageUri ? (
-                    <Image source={{ uri: summary.profileImageUri }} style={{ width: 96, height: 96, borderRadius: 48 }} />
-                  ) : (
-                    <StyledView className="h-24 w-24 items-center justify-center rounded-full bg-muted/40">
-                      <StyledText className="text-sm text-muted-foreground">No photo</StyledText>
-                    </StyledView>
-                  )}
-                  <StyledView className="items-center">
-                    <StyledText className="text-lg font-semibold text-foreground">{summary.name}</StyledText>
-                    <StyledText className="text-[15px] text-muted-foreground">{summary.email}</StyledText>
-                  </StyledView>
-                </StyledView>
-
-                <SummaryRow label="Full name" value={summary.name} />
-                <SummaryRow label="Email address" value={summary.email} />
-                <SummaryRow label="Phone number" value={summary.phone} />
-                <SummaryRow label="Gender" value={summary.gender} />
-                <SummaryRow label="Valid ID type" value={summary.idType} />
-
-                <StyledView className="gap-2">
-                  <StyledText className="text-[14px] font-medium text-muted-foreground">Valid ID front photo</StyledText>
-                  {summary.idImageUri ? (
-                    <Image source={{ uri: summary.idImageUri }} style={{ width: '100%', height: 190, borderRadius: 12 }} resizeMode="cover" />
-                  ) : (
-                    <StyledText className="text-[15px] text-foreground">—</StyledText>
-                  )}
-                </StyledView>
-
-                <StyledView className="gap-2">
-                  <StyledText className="text-[14px] font-medium text-muted-foreground">Valid ID back photo</StyledText>
-                  {summary.idBackImageUri ? (
-                    <Image source={{ uri: summary.idBackImageUri }} style={{ width: '100%', height: 190, borderRadius: 12 }} resizeMode="cover" />
-                  ) : (
-                    <StyledText className="text-[15px] text-foreground">—</StyledText>
-                  )}
-                </StyledView>
-
-                <StyledView className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3">
-                  <StyledText className="text-[14px] leading-5 text-amber-800">
-                    By submitting, your account request will be sent for System Admin or Super Admin review. You can sign in after approval.
-                  </StyledText>
-                </StyledView>
-              </StyledView>
-            </ScrollView>
-
-            <StyledView className="mt-4 gap-3">
-              <Button size="lg" loading={isLoading} disabled={isLoading} onPress={() => handleSubmit(onSubmit)()} className="w-full">
-                Submit registration
-              </Button>
-              <Button variant="outline" size="lg" onPress={() => setConfirmOpen(false)} disabled={isLoading} className="w-full">
-                Close
-              </Button>
-            </StyledView>
-          </StyledView>
-        </StyledView>
-      </Modal>
-      ) : null}
     </Screen>
   );
 }
 
 function StepIndicator({ current }: { current: StepId }) {
   return (
-    <StyledView className="gap-3">
-      <StyledView className="flex-row items-center justify-between">
-        {STEPS.map((s, idx) => {
-          const active = current === s.id;
-          const done = current > s.id;
-          return (
-            <StyledView key={s.id} className="flex-1 flex-row items-center">
-              <StyledView className={`h-9 w-9 items-center justify-center rounded-full border ${active || done ? 'border-primary bg-primary' : 'border-border bg-background'}`}>
-                <StyledText className={`text-sm font-semibold ${active || done ? 'text-primary-foreground' : 'text-muted-foreground'}`}>{s.id}</StyledText>
+    <StyledView className="flex-row">
+      {STEPS.map((s, index) => {
+        const active = current === s.id;
+        const done = current > s.id;
+        return (
+          <StyledView key={s.id} className="flex-1 items-center gap-1.5">
+            <StyledView className="w-full flex-row items-center">
+              <StyledView
+                className={`h-[2px] flex-1 ${
+                  index === 0 ? 'bg-transparent' : done || active ? 'bg-primary' : 'bg-border'
+                }`}
+              />
+              <StyledView
+                className={`h-8 w-8 items-center justify-center rounded-full border ${
+                  active || done ? 'border-primary bg-primary' : 'border-border bg-background'
+                }`}
+              >
+                <StyledText
+                  className={`text-[13px] font-semibold ${
+                    active || done ? 'text-primary-foreground' : 'text-muted-foreground'
+                  }`}
+                >
+                  {s.id}
+                </StyledText>
               </StyledView>
-              {idx < STEPS.length - 1 ? (
-                <StyledView className={`mx-2 h-[2px] flex-1 rounded-full ${done ? 'bg-primary' : 'bg-border'}`} />
-              ) : null}
+              <StyledView
+                className={`h-[2px] flex-1 ${
+                  index === STEPS.length - 1 ? 'bg-transparent' : done ? 'bg-primary' : 'bg-border'
+                }`}
+              />
             </StyledView>
-          );
-        })}
-      </StyledView>
-      <StyledView className="flex-row justify-between">
-        {STEPS.map((s) => {
-          const active = current === s.id;
-          return (
-            <StyledText key={s.id} className={`flex-1 text-center text-[12px] ${active ? 'font-semibold text-foreground' : 'text-muted-foreground'}`}>
+            <StyledText
+              className={`text-center text-[11px] ${
+                active ? 'font-semibold text-foreground' : 'text-muted-foreground'
+              }`}
+            >
               {s.title}
             </StyledText>
-          );
-        })}
-      </StyledView>
+          </StyledView>
+        );
+      })}
     </StyledView>
   );
 }
