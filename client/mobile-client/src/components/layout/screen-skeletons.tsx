@@ -412,17 +412,26 @@ export function VisitorDetailSkeleton() {
           </StyledView>
         </StyledView>
 
-        <StyledView className="mb-6 items-center">
-          <Skeleton className="h-20 w-20 rounded-full" />
-          <Skeleton className="mt-4 h-7 w-44 rounded-lg" />
-          <Skeleton className="mt-3 h-6 w-20 rounded-full" />
+        <Skeleton className="mb-6 h-[220px] w-full rounded-2xl" />
+
+        <StyledView className="mb-5 gap-2">
+          <StyledView className="flex-row items-start justify-between gap-3">
+            <Skeleton className="h-7 w-44 rounded-lg" />
+            <Skeleton className="h-6 w-20 rounded-full" />
+          </StyledView>
+          <Skeleton className="h-4 w-52 rounded-md" />
         </StyledView>
 
-        <SkeletonCard className="mb-4 p-4">
-          <SkeletonDetailList rows={9} showDividers={false} className="gap-1" />
-        </SkeletonCard>
+        <StyledView className="mb-5 flex-row gap-6 border-b border-border/60 pb-2.5">
+          <Skeleton className="h-4 w-14 rounded-md" />
+          <Skeleton className="h-4 w-20 rounded-md" />
+        </StyledView>
 
-        <Skeleton className="h-14 w-full rounded-xl" />
+        <StyledView className="pb-4">
+          <SkeletonDetailList rows={9} showDividers className="gap-0" />
+        </StyledView>
+
+        <Skeleton className="mt-2 h-14 w-full rounded-xl" />
       </StyledView>
     </SkeletonProvider>
   );
