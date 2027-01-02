@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import { Stack, useRouter, useSegments } from 'expo-router';
 import { useAuth } from '@/src/context/AuthContext';
-import { StyledView } from '@/src/components/ui/core';
+import { AppLoadingScreen } from '@/src/components/layout/app-loading-screen';
 
 export const unstable_settings = {
   anchor: '(tabs)',
@@ -24,7 +24,7 @@ export default function AppLayout() {
   }, [isAuthenticated, isLoading, segments, router]);
 
   if (isLoading) {
-    return <StyledView className="flex-1 bg-background" />;
+    return <AppLoadingScreen />;
   }
 
   if (!isAuthenticated) {

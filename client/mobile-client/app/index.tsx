@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { useRouter } from 'expo-router';
-import { StyledView } from '@/src/components/ui/core';
+import { AppLoadingScreen } from '@/src/components/layout/app-loading-screen';
 import { useAuth } from '@/src/context/AuthContext';
 
 export default function Index() {
@@ -12,5 +12,5 @@ export default function Index() {
     router.replace(isAuthenticated ? '/(app)/(tabs)' : '/(auth)/welcome');
   }, [isAuthenticated, isLoading, router]);
 
-  return <StyledView className="flex-1 bg-background" />;
+  return <AppLoadingScreen />;
 }
