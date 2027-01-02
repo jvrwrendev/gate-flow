@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { useRouter } from 'expo-router';
-import { AuthBootstrapSkeleton } from '@/src/components/layout/screen-skeletons';
+import { StyledView } from '@/src/components/ui/core';
 import { useAuth } from '@/src/context/AuthContext';
 
 export default function Index() {
@@ -12,5 +12,5 @@ export default function Index() {
     router.replace(isAuthenticated ? '/(app)/(tabs)' : '/(auth)/welcome');
   }, [isAuthenticated, isLoading, router]);
 
-  return <AuthBootstrapSkeleton />;
+  return <StyledView className="flex-1 bg-background" />;
 }

@@ -468,18 +468,3 @@ export function ProfileSkeleton() {
   );
 }
 
-export function AuthBootstrapSkeleton() {
-  return (
-    <SkeletonProvider>
-      <StyledView className="flex-1 items-center justify-center bg-background px-8">
-        <Skeleton className="h-16 w-16 rounded-2xl" />
-        <Skeleton className="mt-5 h-6 w-40 rounded-md" />
-        <Skeleton className="mt-2 h-4 w-56 rounded-md" />
-        <StyledView className="mt-8 w-full max-w-[320px] gap-3">
-          <Skeleton className="h-14 w-full rounded-xl" />
-          <Skeleton className="h-14 w-full rounded-xl" />
-        </StyledView>
-      </StyledView>
-    </SkeletonProvider>
-  );
-}
